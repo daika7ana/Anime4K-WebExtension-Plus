@@ -6,14 +6,16 @@
  */
 import type { RuntimeMessage } from '../types';
 
-const KNOWN_MESSAGE_TYPES: ReadonlySet<RuntimeMessage['type']> = new Set([
-  'SETTINGS_UPDATED',
-  'URL_UPDATED',
-  'OPEN_OPTIONS_PAGE',
-  'OPEN_ONBOARDING',
-  'WHITELIST_UPDATED',
-  'TOGGLE_ENHANCEMENT',
-]);
+// Record (not a Set) so a new RuntimeMessage variant is a compile error here.
+const KNOWN_MESSAGE_TYPES: Record<RuntimeMessage['type'], true> = {
+  SETTINGS_UPDATED: true,
+  URL_UPDATED: true,
+  OPEN_OPTIONS_PAGE: true,
+  OPEN_ONBOARDING: true,
+  WHITELIST_UPDATED: true,
+  TOGGLE_ENHANCEMENT: true,
+};
+const KNOWN_MESSAGE_TYPE_SET: ReadonlySet<string> = new Set(Object.keys(KNOWN_MESSAGE_TYPES));
 
 /** Type guard: narrows `unknown` to `RuntimeMessage`. */
 function isRuntimeMessage(value: unknown): value is RuntimeMessage {
@@ -21,7 +23,7 @@ function isRuntimeMessage(value: unknown): value is RuntimeMessage {
     typeof value === 'object' &&
     value !== null &&
     typeof (value as { type: unknown }).type === 'string' &&
-    KNOWN_MESSAGE_TYPES.has((value as { type: RuntimeMessage['type'] }).type)
+    KNOWN_MESSAGE_TYPE_SET.has((value as { type: RuntimeMessage['type'] }).type)
   );
 }
 

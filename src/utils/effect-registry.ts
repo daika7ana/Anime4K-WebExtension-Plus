@@ -29,13 +29,6 @@ export type EffectResolution =
   | { status: 'unresolved'; reference: EffectReference } // well-formed new-style ref, backend not registered
   | { status: 'unknown' }; // legacy entry with unknown id/className
 
-/**
- * Backend-local keys of the extension-owned core effects, matched against a
- * legacy className. A `Set` (not a plain object) so untrusted classNames such
- * as `'__proto__'`/`'constructor'` cannot consult `Object.prototype`.
- */
-const CORE_CLASS_ALIASES = new Set<string>(['CAS', 'Debanding', 'ColorAdjust']);
-
 const ANIME4K_BACKEND_ID = 'anime4k';
 const CORE_BACKEND_ID = 'core';
 
@@ -113,14 +106,14 @@ export function resolveEffectReference(effect: EnhancementEffect): EffectResolut
     if (byPair) return resolved(byPair, effect);
   }
 
-  // 3. Legacy className → Anime4K key, then the core alias set.
+  // 3. Legacy className → Anime4K key, then the core key. Both lookups go
+  // through a `Map`, so an untrusted className such as `'__proto__'` or
+  // `'constructor'` cannot reach `Object.prototype`.
   const byAnime4k = DESCRIPTORS_BY_BACKEND_KEY.get(`${ANIME4K_BACKEND_ID}:${effect.className}`);
   if (byAnime4k) return resolved(byAnime4k, effect);
 
-  if (CORE_CLASS_ALIASES.has(effect.className)) {
-    const byCore = DESCRIPTORS_BY_BACKEND_KEY.get(`${CORE_BACKEND_ID}:${effect.className}`);
-    if (byCore) return resolved(byCore, effect);
-  }
+  const byCore = DESCRIPTORS_BY_BACKEND_KEY.get(`${CORE_BACKEND_ID}:${effect.className}`);
+  if (byCore) return resolved(byCore, effect);
 
   // 4. Well-formed new-style reference that resolved to nothing: preserve it.
   if (effect.backendId) {

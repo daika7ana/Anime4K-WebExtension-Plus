@@ -7,6 +7,7 @@ import {
   sanitizeColorGrading,
   sanitizeCustomModes,
   sanitizeWhitelist,
+  toCanonicalEffect,
   validateGPUBenchmarkResult,
   validateModesImport,
 } from './validation';
@@ -291,6 +292,37 @@ describe('effect param bounds', () => {
     const colorAdjustId = 'anime4k/ColorGrading/ColorAdjust';
     expect(accepts(colorAdjustId, {})).toBe(true);
     expect(accepts(colorAdjustId, { brightness: 0.5 })).toBe(false);
+  });
+});
+
+describe('toCanonicalEffect', () => {
+  it('resolves a known id and clamps an out-of-range param to the default', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const effect = toCanonicalEffect({ id: CAS.id, className: 'CAS', params: { sharpness: 42 } });
+    expect(effect?.id).toBe(CAS.id);
+    expect(effect?.params).toEqual({ sharpness: 0.5 });
+  });
+
+  it('preserves a well-formed new-style reference for an unregistered backend verbatim', () => {
+    const newStyle = {
+      id: 'artcnn/ArtCNN/C4F16',
+      name: 'ArtCNN C4F16',
+      className: 'C4F16',
+      backendId: 'artcnn',
+      key: 'C4F16',
+      params: { variant: 1 },
+    };
+    expect(toCanonicalEffect(newStyle)).toEqual(newStyle);
+  });
+
+  it('returns null for an unknown legacy effect', () => {
+    expect(toCanonicalEffect({ id: 'legacy/unknown', className: 'Ghost' })).toBeNull();
+  });
+
+  it('returns null for non-object input or a missing id', () => {
+    expect(toCanonicalEffect(null)).toBeNull();
+    expect(toCanonicalEffect('nope')).toBeNull();
+    expect(toCanonicalEffect({ className: 'CAS' })).toBeNull();
   });
 });
 

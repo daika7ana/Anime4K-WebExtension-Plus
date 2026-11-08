@@ -6,6 +6,9 @@ import {
   getLocalSettings,
   normalizeSyncedSettings,
   normalizeLocalSettings,
+  saveSettings,
+  DEFAULT_SYNCED_SETTINGS,
+  DEFAULT_LOCAL_SETTINGS,
   BUILTIN_MODES,
 } from './settings';
 
@@ -16,7 +19,7 @@ const capturedOnChanged = (
 ).mock.calls[0]?.[0] as (() => void) | undefined;
 import { AVAILABLE_EFFECTS } from './effects-map';
 import { resolveEffectChain } from './effect-chain-templates';
-import type { CustomMode, BuiltInMode, EnhancementEffect, PerformanceTier } from '../types';
+import type { CustomMode, BuiltInMode, EnhancementEffect, PerformanceTier, Anime4KWebExtSettings } from '../types';
 
 describe('BUILTIN_MODES', () => {
   it('contains exactly 6 modes', () => {
@@ -498,6 +501,32 @@ describe('getSettings storage read path', () => {
     expect(local.gpuBenchmarkResult).toBeNull();
     // Built-ins are always present even with no stored custom modes
     expect(settings.enhancementModes).toHaveLength(BUILTIN_MODES.length);
+  });
+});
+
+describe('saveSettings key coverage', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('writes every default key to its storage area and nothing without a default', async () => {
+    const syncSet = chrome.storage.sync.set as unknown as { mockClear(): void; mock: { calls: unknown[][] } };
+    const localSet = chrome.storage.local.set as unknown as { mockClear(): void; mock: { calls: unknown[][] } };
+    syncSet.mockClear();
+    localSet.mockClear();
+
+    await saveSettings({
+      ...DEFAULT_SYNCED_SETTINGS,
+      ...DEFAULT_LOCAL_SETTINGS,
+    } as unknown as Partial<Anime4KWebExtSettings>);
+
+    const syncWritten = Object.keys(syncSet.mock.calls[0]?.[0] as object).sort();
+    const localWritten = Object.keys(localSet.mock.calls[0]?.[0] as object).sort();
+
+    // Equality in both directions: every default is persisted, and no key is
+    // persisted that has no default (which would be missing from a read).
+    expect(syncWritten).toEqual(Object.keys(DEFAULT_SYNCED_SETTINGS).sort());
+    expect(localWritten).toEqual(Object.keys(DEFAULT_LOCAL_SETTINGS).sort());
   });
 });
 

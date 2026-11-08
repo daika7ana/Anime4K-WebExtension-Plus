@@ -71,6 +71,7 @@ vi.mock('@core/engines/registry.js', async () => {
 
 // ─── Import the module under test AFTER mocks are set up ───
 import { paramsEqual, buildEffectPipelines } from './pipeline-builder';
+import { DEFAULT_RESTORE_POLICY } from './effect-chain';
 import { constructed, libraryClasses, normalizeStep, state } from './__test-helpers__/fake-backend';
 
 // ─── Helpers ───
@@ -169,7 +170,7 @@ describe('buildEffectPipelines', () => {
       preWarmer: prewarmer,
       onProgress: overrides.onProgress,
       isStale: overrides.isStale ?? (() => false),
-      restorePolicy: overrides.restorePolicy,
+      restorePolicy: overrides.restorePolicy ?? DEFAULT_RESTORE_POLICY,
       labels: overrides.labels,
     };
   }
@@ -1055,6 +1056,7 @@ describe('buildEffectPipelines golden (engine registry)', () => {
       oldPipelines: [] as DestroyablePipeline[],
       preWarmer: noopPreWarmer,
       isStale: () => false,
+      restorePolicy: DEFAULT_RESTORE_POLICY,
       labels,
     };
   }
@@ -1141,6 +1143,7 @@ describe('buildEffectPipelines golden (engine registry)', () => {
       oldPipelines: [] as DestroyablePipeline[],
       preWarmer: noopPreWarmer,
       isStale: () => false,
+      restorePolicy: DEFAULT_RESTORE_POLICY,
       labels,
     });
 

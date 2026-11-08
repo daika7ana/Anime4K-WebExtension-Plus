@@ -4,6 +4,7 @@ import type { Dimensions, EnhancementEffect, RendererOptions, RestorePolicy } fr
 import type { ProfilerSnapshot } from '@core/gpu/gpu-timestamp-profiler';
 import type { GpuDeviceLease } from '@core/gpu/gpu-device-manager';
 import { RendererInitializationError } from '@core/errors';
+import { gpuResourceCache } from '@core/gpu/gpu-resource-cache';
 
 const {
   mockAcquireGPUDevice,
@@ -359,6 +360,17 @@ describe('Renderer', () => {
       expect(defaultLease.release).toHaveBeenCalled();
       const dev = mock.device as unknown as { destroy: ReturnType<typeof vi.fn> };
       expect(dev.destroy).not.toHaveBeenCalled();
+    });
+
+    it('does not release the shared shader cache but does release the device lease', async () => {
+      const releaseSpy = vi.spyOn(gpuResourceCache, 'release');
+      const r = await createRenderer();
+      r.destroy();
+      // The shared device may still be leased by another renderer; its
+      // per-device shader cache must survive this renderer's teardown.
+      expect(releaseSpy).not.toHaveBeenCalled();
+      expect(defaultLease.release).toHaveBeenCalled();
+      releaseSpy.mockRestore();
     });
 
     it('releasing the lease does not destroy a device another lease still holds', async () => {

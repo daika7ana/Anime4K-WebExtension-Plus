@@ -88,8 +88,8 @@ export interface CompileEffectChainParams {
    * booleans supplied by the caller so this module stays library-free.
    */
   postEpilogueFlags?: readonly boolean[];
-  /** Restore-suppression policy. Defaults to `'trailing'` (V2). */
-  restoreSuppression?: RestoreSuppression;
+  /** Restore-suppression policy. Required: callers must thread the real policy. */
+  restoreSuppression: RestoreSuppression;
   compileEffect: CompileChainEffect;
   onEffectStart?: (index: number, total: number) => void;
   isStale?: () => boolean;

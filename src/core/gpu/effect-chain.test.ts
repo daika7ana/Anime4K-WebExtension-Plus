@@ -192,7 +192,7 @@ describe('planIntermediateDownscale', () => {
 describe('planChainGeometryPreview', () => {
     const source: Dimensions = { width: 1920, height: 1080 };
     const preview = (upscaleFactors: number[], targetDimensions: Dimensions) =>
-        planChainGeometryPreview({ sourceDimensions: source, targetDimensions, upscaleFactors });
+        planChainGeometryPreview({ sourceDimensions: source, targetDimensions, upscaleFactors, restoreSuppression: 'trailing' });
 
     it('plans the exact C+A / ultra case at 1080p (equal target)', () => {
         // [ClampHighlights, DenoiseCNNx2VL(2x), CNNUL, CNNx2UL(2x)] with T == S.
@@ -272,6 +272,7 @@ describe('isSuppressedIndex', () => {
             sourceDimensions: { width: 1920, height: 1080 },
             targetDimensions: { width: 2560, height: 1440 },
             upscaleFactors,
+            restoreSuppression: 'trailing',
         });
 
         expect(upscaleFactors.map((_, i) => isSuppressedIndex(preview, upscaleFactors, i)))
@@ -284,6 +285,7 @@ describe('isSuppressedIndex', () => {
             sourceDimensions: { width: 1920, height: 1080 },
             targetDimensions: { width: 1280, height: 720 },
             upscaleFactors,
+            restoreSuppression: 'trailing',
         });
 
         // Index 1 is the retained first upscaler (`index > suppressFromIndex`
@@ -299,6 +301,7 @@ describe('isSuppressedIndex', () => {
             sourceDimensions: { width: 1920, height: 1080 },
             targetDimensions: { width: 960, height: 540 },
             upscaleFactors,
+            restoreSuppression: 'trailing',
         });
 
         expect(upscaleFactors.map((_, i) => isSuppressedIndex(preview, upscaleFactors, i)))
@@ -456,6 +459,7 @@ describe('isSuppressedIndex (restore rule)', () => {
             sourceDimensions: RESTORE_SOURCE,
             targetDimensions: { width: 2560, height: 1440 },
             upscaleFactors: factors,
+            restoreSuppression: 'trailing',
         });
         expect(factors.map((_, i) => isSuppressedIndex(preview, factors, i)))
             .toEqual([false, false, false, false, true, false, true]);
@@ -533,6 +537,7 @@ function newGeometry(
         targetDimensions: target,
         upscaleFactors,
         limits,
+        restoreSuppression: 'trailing',
     });
 
     if (preview.suppressFromIndex === null) {
@@ -683,6 +688,7 @@ const previewWithLimits = (
     targetDimensions: target,
     upscaleFactors,
     limits,
+    restoreSuppression: 'trailing',
 });
 
 describe('planChainGeometryPreview limits', () => {
@@ -788,6 +794,7 @@ describe('planChainGeometryPreview limits', () => {
             sourceDimensions: source,
             targetDimensions: target,
             upscaleFactors: factors,
+            restoreSuppression: 'trailing',
         });
         // The candidate retains the first upscaler at index 1 (exclusive suppression).
         expect(isSuppressedIndex(withoutLimits, factors, 1)).toBe(false);
@@ -797,6 +804,7 @@ describe('planChainGeometryPreview limits', () => {
             sourceDimensions: source,
             targetDimensions: target,
             upscaleFactors: factors,
+            restoreSuppression: 'trailing',
             limits: { maxDimension: 8192, maxIntermediatePixels: 2_000_000 },
         });
         expect(isSuppressedIndex(withLimits, factors, 1)).toBe(true);
@@ -848,6 +856,7 @@ describe('planChainGeometryPreview limits', () => {
             sourceDimensions: SOURCE_1080P,
             targetDimensions: { width: 2560, height: 1440 },
             upscaleFactors: [1, 2, 1, 2],
+            restoreSuppression: 'trailing',
         });
 
         expect(preview).toEqual({

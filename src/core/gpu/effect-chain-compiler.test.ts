@@ -78,6 +78,7 @@ describe('compileEffectChain post-epilogue ordering', () => {
       targetDimensions: { width: 16, height: 12 },
       effects: [effect('First'), effect('Post')],
       upscaleFactors: [1, 1],
+      restoreSuppression: 'trailing',
       restoreFlags: [false, false],
       postEpilogueFlags: [false, true],
       downscaleCtor: null,
@@ -132,6 +133,7 @@ describe('compileEffectChain post-epilogue ordering', () => {
       targetDimensions: { width: 1280, height: 720 },
       effects: [effect('Upscale'), effect('Color')],
       upscaleFactors: [2, 2],
+      restoreSuppression: 'trailing',
       restoreFlags: [false, false],
       postEpilogueFlags: [false, true],
       downscaleCtor: FakeDownscale as unknown as PipelineCtor,
@@ -183,6 +185,7 @@ describe('compileEffectChain post-epilogue ordering', () => {
       targetDimensions: { width: 1280, height: 720 },
       effects: [effect('First'), effect('Upscale')],
       upscaleFactors: [1, 2],
+      restoreSuppression: 'trailing',
       restoreFlags: [false, false],
       // A budget the retained 2x (-> 3840x2160 = 8.29 MP) exceeds, so the limit
       // pass suppresses it inclusively and anchors the final Downscale at its
@@ -231,6 +234,7 @@ describe('compileEffectChain superseded cleanup', () => {
       targetDimensions: { width: 16, height: 12 },
       effects: [effect('A'), effect('B'), effect('C')],
       upscaleFactors: [1, 1, 1],
+      restoreSuppression: 'trailing',
       restoreFlags: [false, false, false],
       downscaleCtor: null,
       compileEffect: async (args) => trackedStep(args.index, destroys),
@@ -274,6 +278,7 @@ describe('compileEffectChain superseded cleanup', () => {
       targetDimensions: { width: 16, height: 12 },
       effects: [effect('First')],
       upscaleFactors: [1],
+      restoreSuppression: 'trailing',
       restoreFlags: [false],
       downscaleCtor: null,
       compileEffect: async () => ({

@@ -47,10 +47,14 @@ const SEAM_FILES = [
  * renderer/content graph, so any library/registry reference must be a
  * type-only import or a dynamic `import()`.
  */
+// shortcut: hard-coded file list, walk the static import graph from the seam roots if this list keeps drifting
 const LAZY_IMPORT_FILES = [
   'src/core/gpu/pipeline-builder.ts',
   'src/core/gpu/pipeline-prewarmer.ts',
   'src/core/gpu/gpu-benchmark.ts',
+  // Statically imported by renderer.ts (content graph), not only by the lazy builders.
+  'src/core/gpu/compile-policy.ts',
+  'src/core/gpu/effect-chain-compiler.ts',
 ];
 
 /**

@@ -2,6 +2,7 @@ import { getSettings, getEffectsForMode, getLocalSettings } from '@utils/setting
 import { sendMessage } from '@utils/messaging';
 import { t } from '@utils/i18n';
 import { Renderer } from '@core/renderer';
+import { DEFAULT_RESTORE_POLICY } from '@core/gpu/effect-chain';
 import { ANIME4K_APPLIED_ATTR } from '@/constants';
 import { Dimensions, Anime4KWebExtSettings, EnhancementMode, EnhancementEffect, ColorGradingSettings } from '@/types';
 import { OverlayManager } from '@core/ui/overlay-manager';
@@ -319,7 +320,7 @@ export class VideoEnhancer {
         performanceTier: settings.performanceTier,
         inputResolution: formatResolution(this.video.videoWidth, this.video.videoHeight),
         targetResolution: formatResolution(targetDimensions.width, targetDimensions.height),
-        restorePolicy: localSettings.restorePolicy ?? 'gate',
+        restorePolicy: localSettings.restorePolicy ?? DEFAULT_RESTORE_POLICY,
       };
       this.diagnosticsOverlay = DiagnosticsOverlay.create(
         this.video,
@@ -339,7 +340,7 @@ export class VideoEnhancer {
       enableGpuTimings: showDiagnostics,
       // Restore-pass policy. Defaults to 'gate' (keep every restore, local-luma
       // gating each one); the value applies to all modes, built-in and custom.
-      restorePolicy: localSettings.restorePolicy ?? 'gate',
+      restorePolicy: localSettings.restorePolicy ?? DEFAULT_RESTORE_POLICY,
       onError: async (error: Error) => {
         // A destroyed enhancer has no live UI/resources; never surface errors or
         // re-run teardown for it (e.g. a frame failing after the element was removed).
@@ -446,7 +447,7 @@ export class VideoEnhancer {
     await renderer.updateConfiguration({
       effects: effects,
       targetDimensions: newTargetDimensions,
-      restorePolicy: localSettings.restorePolicy ?? 'gate',
+      restorePolicy: localSettings.restorePolicy ?? DEFAULT_RESTORE_POLICY,
     });
 
     // The renderer may have been torn down while updateConfiguration() was in
@@ -465,7 +466,7 @@ export class VideoEnhancer {
       performanceTier: newSettings.performanceTier,
       inputResolution: formatResolution(this.video.videoWidth, this.video.videoHeight),
       targetResolution: formatResolution(newTargetDimensions.width, newTargetDimensions.height),
-      restorePolicy: localSettings.restorePolicy ?? 'gate',
+      restorePolicy: localSettings.restorePolicy ?? DEFAULT_RESTORE_POLICY,
     };
 
     // Handle diagnostics overlay toggle (localSettings read above)
@@ -521,6 +522,14 @@ export class VideoEnhancer {
     } else if (FIXED_RESOLUTIONS[resolutionSetting]) {
       return FIXED_RESOLUTIONS[resolutionSetting];
     } else {
+      // 'native' is the intentional source-size case; anything else is drift
+      // between RESOLUTION_SETTINGS and the maps above. `console.error` survives
+      // production builds, unlike the stripped `console.warn`.
+      if (resolutionSetting !== 'native') {
+        console.error(
+          `[Anime4KWebExt] Unhandled resolution setting "${resolutionSetting}"; using source dimensions.`,
+        );
+      }
       return { width: videoWidth, height: videoHeight };
     }
 

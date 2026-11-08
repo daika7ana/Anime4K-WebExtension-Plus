@@ -77,6 +77,7 @@ import {
   PERFORMANCE_TIER_ORDER,
   FALLBACK_PERFORMANCE_TIER,
 } from './gpu-benchmark';
+import * as gatedRestore from '@core/effects/gated-restore';
 
 // ─── Simple mock effects for the benchmark chain ───
 function simpleEffectChain(): EnhancementEffect[] {
@@ -133,6 +134,18 @@ describe('runGPUBenchmark', () => {
     expect(result.scores).toHaveProperty('balanced');
     expect(result.scores).toHaveProperty('quality');
     expect(result.scores).toHaveProperty('ultra');
+  });
+
+  it('measures the restore policy it is given', async () => {
+    // Gating is only built for 'gate'; any other policy must not consult it,
+    // otherwise the benchmark measures a chain the renderer never builds.
+    const gatedSpy = vi.spyOn(gatedRestore, 'selectGatedRestoreOptions');
+
+    await runGPUBenchmark(undefined, { restorePolicy: 'off' });
+    expect(gatedSpy).not.toHaveBeenCalled();
+
+    await runGPUBenchmark(undefined, { restorePolicy: 'gate' });
+    expect(gatedSpy).toHaveBeenCalled();
   });
 
   it('returns performance tier as recommendation when all tiers are fast', async () => {

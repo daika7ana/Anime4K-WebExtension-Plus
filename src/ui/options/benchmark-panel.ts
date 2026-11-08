@@ -5,7 +5,7 @@
  * the recommended tier, or manually switch tiers via the selector.
  */
 import { runGPUBenchmark } from '@core/gpu/gpu-benchmark';
-import { saveLocalSettings } from '@utils/settings';
+import { getLocalSettings, saveLocalSettings } from '@utils/settings';
 import type { PerformanceTier } from '@/types';
 import { t, TIER_DISPLAY } from '@utils/i18n';
 import { showToast } from '../common/toast';
@@ -40,6 +40,8 @@ export function initBenchmarkPanel(
     if (progressContainer) progressContainer.style.display = 'block';
 
     try {
+      // Measure the chain the user actually runs.
+      const { restorePolicy } = await getLocalSettings();
       const result = await runGPUBenchmark((progress) => {
         if (progressFill) progressFill.style.width = `${progress.progress * 100}%`;
         if (progressText) {
@@ -51,7 +53,7 @@ export function initBenchmarkPanel(
             progressText.textContent = t('testingTier', `Testing ${tierName}...`, [tierName]);
           }
         }
-      });
+      }, { restorePolicy });
 
       // Ask user whether to apply the recommended tier
       const recommended = TIER_DISPLAY[result.tier];

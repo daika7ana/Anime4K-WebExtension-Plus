@@ -21,6 +21,7 @@ import type {
   WhitelistRule,
 } from '../types';
 import { descriptorToCatalogEffect } from './effects-map';
+import { PERFORMANCE_TIERS, RESOLUTION_SETTINGS } from '@/constants';
 import {
   getEffectDescriptorById,
   isKnownBackendId,
@@ -404,6 +405,30 @@ function sanitizeParams(
 }
 
 /**
+ * Canonicalize one stored effect reference, or `null` when it must be dropped.
+ *
+ * The single trust-boundary implementation shared by storage reads, custom-mode
+ * imports and the v1→v2 migration. Resolved effects are rebuilt from the
+ * descriptor with range-checked params; a well-formed new-style reference for a
+ * backend this device does not have is preserved verbatim (cross-device
+ * forward compat, never drop it); a legacy unknown effect is dropped.
+ */
+export function toCanonicalEffect(raw: unknown): EnhancementEffect | null {
+  if (!isRecord(raw) || typeof raw.id !== 'string') return null;
+
+  const effect = raw as unknown as EnhancementEffect;
+  const resolution = resolveEffectReference(effect);
+
+  if (resolution.status === 'unresolved') return { ...effect };
+  if (resolution.status === 'unknown') return null;
+
+  const { descriptor } = resolution.effect;
+  const catalog = descriptorToCatalogEffect(descriptor);
+  const params = sanitizeParams(descriptor, raw.params);
+  return params ? { ...catalog, params } : { ...catalog };
+}
+
+/**
  * Lenient normalization for custom modes read back from storage.
  *
  * Invalid modes/effects are dropped and invalid params fall back to catalog
@@ -439,27 +464,14 @@ export function sanitizeCustomModes(input: unknown): CustomMode[] {
         return;
       }
 
-      const resolution = resolveEffectReference(rawEffect as unknown as EnhancementEffect);
-
-      // Forward-compat: a well-formed new-style reference for a backend that is
-      // not registered on this device is preserved verbatim, never dropped, so
-      // a cross-device sync is not silently destructive.
-      if (resolution.status === 'unresolved') {
-        effects.push({ ...(rawEffect as unknown as EnhancementEffect) });
-        return;
-      }
-
-      if (resolution.status === 'unknown') {
+      const effect = toCanonicalEffect(rawEffect);
+      if (!effect) {
         warn(
           `Skipping customModes[${modeIndex}].effects[${effectIndex}]: unknown effect ${rawEffect.id}.`,
         );
         return;
       }
-
-      const descriptor = resolution.effect.descriptor;
-      const catalog = descriptorToCatalogEffect(descriptor);
-      const params = sanitizeParams(descriptor, rawEffect.params);
-      effects.push(params ? { ...catalog, params } : { ...catalog });
+      effects.push(effect);
     });
 
     const id =
@@ -475,31 +487,12 @@ export function sanitizeCustomModes(input: unknown): CustomMode[] {
 
 // ===== Settings field validators =====
 
-const PERFORMANCE_TIERS: readonly PerformanceTier[] = [
-  'performance',
-  'balanced',
-  'quality',
-  'ultra',
-];
-
 export function isPerformanceTier(value: unknown): value is PerformanceTier {
   return typeof value === 'string' && (PERFORMANCE_TIERS as readonly string[]).includes(value);
 }
 
-const RESOLUTION_SETTINGS: readonly string[] = [
-  'x2',
-  'x4',
-  'x8',
-  '720p',
-  '1080p',
-  '2k',
-  '4k',
-  'native',
-  'display',
-];
-
 export function isValidResolutionSetting(value: unknown): value is string {
-  return typeof value === 'string' && RESOLUTION_SETTINGS.includes(value);
+  return typeof value === 'string' && (RESOLUTION_SETTINGS as readonly string[]).includes(value);
 }
 
 /** Lenient normalization of color grading; invalid fields fall back to defaults. */

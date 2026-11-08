@@ -70,6 +70,8 @@ export function initModesPanel(
   // The local setting is read asynchronously, but render() rebuilds every card
   // synchronously. Cache the latest value once here and reuse it for the whole
   // pass (never await per effect). A changed value triggers one re-render.
+  // Pre-load placeholder until refreshRestorePolicy() reads the setting; this
+  // file does not decide the user's policy.
   let restorePolicy: RestorePolicy = 'off';
   let policyFetchInFlight = false;
 

@@ -66,7 +66,8 @@ vi.mock('@utils/settings', () => ({
   }),
 }));
 
-vi.mock('@/constants', () => ({
+vi.mock('@/constants', async () => ({
+  ...(await vi.importActual<typeof import('@/constants')>('@/constants')),
   ANIME4K_APPLIED_ATTR: 'data-anime4k-applied',
 }));
 
@@ -85,6 +86,8 @@ import { OverlayManager } from '@core/ui/overlay-manager';
 import { DiagnosticsOverlay } from '@core/ui/diagnostics-overlay';
 import { Renderer } from '@core/renderer';
 import { getSettings, getLocalSettings } from '@utils/settings';
+import { RESOLUTION_SETTINGS } from '@/constants';
+import { readFileSync } from 'node:fs';
 
 describe('VideoEnhancer', () => {
   let video: HTMLVideoElement;
@@ -563,6 +566,64 @@ describe('VideoEnhancer', () => {
 
       enhancer.destroy();
     });
+
+    it('every non-native resolution setting changes the output dimensions', async () => {
+      const source = { width: 640, height: 360 };
+      Object.defineProperty(video, 'videoWidth', { value: source.width, configurable: true });
+      Object.defineProperty(video, 'videoHeight', { value: source.height, configurable: true });
+
+      // Keep 'display' distinct from the source by giving it a larger monitor.
+      const originalScreenWidth = Object.getOwnPropertyDescriptor(window.screen, 'width');
+      const originalScreenHeight = Object.getOwnPropertyDescriptor(window.screen, 'height');
+      const originalDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+      Object.defineProperty(window.screen, 'width', { value: 1920, configurable: true });
+      Object.defineProperty(window.screen, 'height', { value: 1080, configurable: true });
+      Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true });
+
+      try {
+        for (const setting of RESOLUTION_SETTINGS) {
+          if (setting === 'native') continue;
+
+          (getSettings as ReturnType<typeof vi.fn>).mockResolvedValue({
+            selectedModeId: 'builtin-mode-a',
+            enhancementModes: [
+              { id: 'builtin-mode-a', baseMode: 'A', name: 'Mode A', isBuiltIn: true },
+            ],
+            targetResolutionSetting: setting,
+            performanceTier: 'balanced',
+            enableCrossOriginFix: false,
+          });
+
+          const enhancer = VideoEnhancer.create(video);
+          await enhancer.toggleEnhancement();
+
+          const createCall = (Renderer.create as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0];
+          expect(
+            createCall.targetDimensions,
+            `resolution setting "${setting}" fell through to source dimensions`,
+          ).not.toEqual(source);
+
+          enhancer.destroy();
+        }
+      } finally {
+        for (const [target, key, descriptor] of [
+          [window.screen, 'width', originalScreenWidth],
+          [window.screen, 'height', originalScreenHeight],
+          [window, 'devicePixelRatio', originalDpr],
+        ] as const) {
+          if (descriptor) Object.defineProperty(target, key, descriptor);
+          else Reflect.deleteProperty(target, key);
+        }
+      }
+    });
+  });
+
+  it('popup.html resolution options match RESOLUTION_SETTINGS', () => {
+    const html = readFileSync('src/ui/popup/popup.html', 'utf8');
+    // Scope to the resolution select: other selects on that page are unrelated.
+    const select = html.match(/<select id="resolution-select"[\s\S]*?<\/select>/)?.[0] ?? '';
+    const optionIds = [...select.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
+    expect([...optionIds].sort()).toEqual([...RESOLUTION_SETTINGS].sort());
   });
 
   describe('display resolution (Match Display)', () => {

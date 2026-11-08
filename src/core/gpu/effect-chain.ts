@@ -181,6 +181,13 @@ export function planIntermediateDownscale(params: {
 export type RestoreSuppression = 'off' | 'gate' | 'trailing' | 'leading';
 
 /**
+ * The product default restore policy: keep every restore, gate each retained
+ * one by local luma. Single source of truth shared by settings and the GPU
+ * layer so their defaults cannot drift.
+ */
+export const DEFAULT_RESTORE_POLICY: RestoreSuppression = 'gate';
+
+/**
  * Result of the chain-level geometry pre-pass.
  */
 export interface ChainGeometryPreview {
@@ -272,11 +279,11 @@ export function planChainGeometryPreview(params: {
      */
     limits?: ChainGeometryLimits;
     /**
-     * Restore-suppression policy recorded on the returned preview (default
-     * `'trailing'`, the V2 default). Only meaningful together with
+     * Restore-suppression policy recorded on the returned preview. Required so
+     * no caller silently inherits a policy; only meaningful together with
      * `restoreFlags`; see {@link isSuppressedIndex}.
      */
-    restoreSuppression?: RestoreSuppression;
+    restoreSuppression: RestoreSuppression;
     /**
      * Per-effect `descriptor.category === 'restore'` flags, in encode order.
      * Callers derive them from the resolved descriptors so this module stays
@@ -289,7 +296,7 @@ export function planChainGeometryPreview(params: {
         targetDimensions,
         upscaleFactors,
         limits,
-        restoreSuppression = 'trailing',
+        restoreSuppression,
         restoreFlags,
     } = params;
 
@@ -626,10 +633,11 @@ export function isSuppressedIndex(
 
     if (!preview.restoreFlags?.[index]) return false;
 
-    const policy = preview.restoreSuppression ?? 'trailing';
-    // 'off' and 'gate' keep every restore; 'gate' wraps each retained restore
-    // in the local-luma gate later at compile time.
-    if (policy === 'off' || policy === 'gate') return false;
+    const policy = preview.restoreSuppression;
+    // 'off' and 'gate' keep every restore ('gate' wraps each retained one in
+    // the local-luma gate at compile time); only the two suppression policies
+    // below drop anything.
+    if (policy !== 'trailing' && policy !== 'leading') return false;
 
     if (policy === 'leading') {
         const first = firstRetainedUpscaleIndex(preview, upscaleFactors);

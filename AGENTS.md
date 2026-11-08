@@ -21,7 +21,7 @@ manager is **pnpm** (CI pins pnpm 12.4.1, Node 24).
 - `pnpm check:bundle` — scans `dist-chrome/` + `dist-firefox/` for required files and leaked test tokens; **requires both builds**.
 - `pnpm check:version` — asserts `package.json` == `manifest.json` == built dist manifests (missing dist manifests are skipped).
 
-CI order (`.github/workflows/quality.yml`): lint → typecheck → `vitest run --coverage` → build both targets → check:bundle → check:version → verify:wgsl → test:gpu.
+CI order in the Quality job (`.github/workflows/quality.yml`): lint → typecheck → `vitest run --coverage` → build both targets → check:bundle → check:version → "Install Chromium for WGSL verification" → verify:wgsl → test:gpu. The GPU-free e2e smoke does not run in this job; it lives in `.github/workflows/e2e.yml` (build:chrome first).
 
 ## Entrypoints & wiring
 
@@ -31,7 +31,7 @@ Webpack entries: `popup`, `options`, `onboarding`, `content`, `background`.
 - `src/content.ts` — injected into every frame, whitelist-gated, manages per-video enhancers.
 - `src/ui/{popup,options,onboarding}/*` — DOM orchestrators (options builds an `AppContext` + panels).
 - `chrome.runtime.sendMessage` does not reach content scripts — background uses `chrome.tabs.sendMessage`. `src/utils/messaging.ts` wraps this.
-- Message types are a discriminated union `RuntimeMessage` in `src/types.d.ts` validated against `KNOWN_MESSAGE_TYPES` in `messaging.ts`. Adding a message requires editing **both** or the guard silently drops it.
+- Message types are a discriminated union `RuntimeMessage` in `src/types.d.ts`, validated against `KNOWN_MESSAGE_TYPES` in `messaging.ts` — a `Record<RuntimeMessage['type'], true>`, so adding a variant without an entry is a **typecheck** error rather than a silently dropped message.
 
 ## Engine backend seam (core abstraction)
 
@@ -39,23 +39,24 @@ All effects run through `anime4k-webgpu-async`'s `BackendRegistry` / `AlgorithmB
 
 - `src/core/engines/registry.ts` — composition root; lazy singleton merging `createAnime4kBackend()` (library, 15 effects) + `createCoreBackend()` (extension-owned CAS/Debanding/ColorAdjust).
 - `src/core/engines/descriptors.ts` — metadata-only catalog (18 effects) + param schema overlay. It may runtime-import only the dependency-free `anime4k-webgpu-async/engines/anime4k/catalog` subpath, never the package root.
-- `src/core/engines/core-backend.ts` — a core effect needs a `CORE_EFFECTS` entry **and** a descriptor in `coreEffectDescriptors` (descriptors.ts), plus an `AVAILABLE_EFFECT_IDS` entry if user-selectable. Core effects deliberately keep legacy `anime4k/...` ids so storage needs no migration.
+- `src/core/engines/core-backend.ts` — a core effect needs a `CORE_EFFECTS` entry **and** a descriptor in `coreEffectDescriptors` (descriptors.ts), plus an `AVAILABLE_EFFECT_IDS` entry if user-selectable. Legacy `className` resolution derives its alias set from the core descriptors, so it needs no separate edit. Core effects deliberately keep legacy `anime4k/...` ids so storage needs no migration.
 - `paramsSchema` (descriptors) is the source of truth for slider bounds/defaults and validation — do not hardcode ranges in UI or validation code. DoG/BilateralMean schemas live in the extension overlay `ANIME4K_PARAM_SCHEMA_OVERLAY`, not the library catalog; `effects-map.ts` derives defaults from `paramsSchema` via `descriptorToCatalogEffect`.
 - The persistence/UI layer resolves against static descriptors; the GPU layer compiles via the registry. Keep those two layers separate.
 
 ## Rendering pipeline invariants
 
 - `src/core/gpu/gpu-device-manager.ts` — ref-counted shared `GPUDevice` leases (`GpuDeviceLease`), one `device.lost` listener per shared device. There is no device pre-warm path; `invalidatePreWarm()` clears the shader pre-warm cache and is called on loss/teardown.
-- `src/core/renderer.ts` — `buildGeneration` guard: a superseded build must destroy its own result and must not clear/overwrite the winning build state. Preserve this in `buildPipelines`/`handleSourceResize`/`updateConfiguration`/`recoverFromDeviceLoss`. Default `restorePolicy` is `'gate'`; it has ImageBitmap (e.g. Firefox) and DRM canvas-2D black-frame fallbacks.
+- `src/core/renderer.ts` — `buildGeneration` guard: a superseded build must destroy its own result and must not clear/overwrite the winning build state. Preserve this in `buildPipelines`/`handleSourceResize`/`updateConfiguration`/`recoverFromDeviceLoss`. `DEFAULT_RESTORE_POLICY` in `effect-chain.ts` is the single source of truth for the product default (`'gate'`) — never re-inline the literal; `restorePolicy`/`restoreSuppression` are required params on the chain builders so an omitted policy cannot silently change the chain. It has ImageBitmap (e.g. Firefox) and DRM canvas-2D black-frame fallbacks.
 - `src/core/gpu/effect-chain-compiler.ts` `compileEffectChain` — the single ordered chain walk shared by renderer and GPU benchmark. It must stay **library-free** (type-only imports); callers inject `compileEffect`.
 - `src/core/gpu/effect-chain.ts` — pure geometry + restore suppression (its `RestoreSuppression` union mirrors `RestorePolicy` from `src/types.d.ts`). Suppression markers are attached **non-enumerably** on purpose; do not convert them to plain fields.
 - `pipeline-builder.ts`, `pipeline-prewarmer.ts`, `gpu-benchmark.ts` must never statically import `anime4k-webgpu-async` or the registry (use `import type` or dynamic `import()`). `src/utils/seam-bundle-purity.test.ts` enforces this, but from a hardcoded `SEAM_FILES`/`LAZY_IMPORT_FILES` list — add new seam/lazy modules there.
 
 ## Settings & persistence invariants
 
-- Schema lives in `src/types.d.ts`: `SyncedSettings` (storage.sync) + `LocalSettings` (storage.local). `Anime4KWebExtSettings` is the runtime merge and adds runtime-only fields (`performanceTier`, `enhancementModes`) — never persist the merged object wholesale. Invalid values are coerced by normalizers in `src/utils/settings.ts`.
-- Adding a setting touches all of: the interface, its `DEFAULT_*`, the normalizer, **and** the `syncKeys`/`localKeys` list in `saveSettings` — only keys in those arrays persist.
+- Schema lives in `src/types.d.ts`: `SyncedSettings` (storage.sync) + `LocalSettings` (storage.local). `Anime4KWebExtSettings` is the runtime merge of the two and adds only `enhancementModes` as a runtime-only field (`performanceTier` is a persisted `LocalSettings` key) — never persist the merged object wholesale. Invalid values are coerced by normalizers in `src/utils/settings.ts`.
+- Adding a setting touches the interface, its `DEFAULT_*`, and the normalizer. Persistence is derived: `saveSettings` writes `Object.keys(DEFAULT_SYNCED_SETTINGS)`/`Object.keys(DEFAULT_LOCAL_SETTINGS)` and the read paths use `storage.get(null)`, so a default is persisted automatically — but a key with **no** default is silently never saved. `settings.test.ts` guards that symmetry.
 - Built-in mode chains are data: `src/utils/effect-chain-templates.ts` maps `baseMode × tier → className[]` (resolved by `getEffectsForMode`/`resolveEffectChain`); custom modes store explicit effect arrays.
+- `src/constants.ts` is the leaf module for lists that previously drifted: `PERFORMANCE_TIERS` (order) and `RESOLUTION_SETTINGS` (ids). Import them; never re-declare a copy. `video-enhancer.test.ts` fails if a resolution id has no output dimensions or if `popup.html`'s options diverge.
 - Migrations (`src/utils/migration.ts`) are an ordered, idempotent chain keyed on `_configVersion` (`CURRENT_CONFIG_VERSION = 4`). Add a `migrateVxToVy`, bump the constant, extend `ensureLatestConfig`; never mutate existing steps. Legacy `preserveDetail` is also mapped to `restorePolicy` at read time in `normalizeLocalSettings`.
 - `getSettings()` caches for 2s (`SETTINGS_CACHE_TTL` inside `settings.ts`) invalidated by a `chrome.storage.onChanged` listener.
 - `src/utils/effect-registry.ts` resolution precedence must hold: exact `id` → `backendId`+`key` → legacy `className` → new-style-but-unresolved = **keep** (`'unresolved'`, cross-device forward compat) → legacy unknown = droppable.
@@ -72,7 +73,7 @@ All effects run through `anime4k-webgpu-async`'s `BackendRegistry` / `AlgorithmB
 - Global types are ambient in `src/types.d.ts` (not `types.ts`) and available without imports; it also declares `*.css`.
 - Path aliases (`@`, `@core`, `@core/video|gpu|effects|ui|utils`, `@utils`, `@shaders`) are duplicated in `tsconfig.json` `paths`, `webpack.config.js` `resolve.alias`, and `vitest.config.mts` `resolve.alias` — update all three.
 - `module`/`moduleResolution` are `nodenext`, so dynamic imports of local TS use an explicit `.js` specifier (e.g. `import('@core/engines/registry.js')`); webpack maps it back via `resolve.extensionAlias`. Tests mock that exact `.js` specifier.
-- Those dynamic imports emit async webpack chunks (`918.js` is the bundled Anime4K library). The content script loads them through `chrome.runtime.getURL`, so `manifest.json` must keep `web_accessible_resources` for `*.js` — removing it makes enhancement fail to start with no visible error. `pnpm check:bundle` now enforces this.
+- Those dynamic imports emit async webpack chunks (the bundled Anime4K library is one of them; webpack generates its numeric filename, so never hardcode the chunk id). The content script loads them through `chrome.runtime.getURL`, so `manifest.json` must keep `web_accessible_resources` for `*.js` — removing it makes enhancement fail to start with no visible error. `pnpm check:bundle` now enforces this.
 - Production builds strip `console.log`/`console.warn` (keep `console.error`), inject `package.json` version into the emitted manifest, and transform the manifest per target (Firefox swaps `background.service_worker` for `background.scripts`).
 
 ## Tests
@@ -86,5 +87,5 @@ All effects run through `anime4k-webgpu-async`'s `BackendRegistry` / `AlgorithmB
 
 ## Docs & i18n (keep in sync)
 
-- UI strings: `public/_locales/{en,ja,ru,zh_CN,zh_TW}/messages.json`, accessed via `src/utils/i18n.ts` (`t`, `applyI18n`) and `data-i18n` attributes. Update all five locales and the `README.*.md` translations when user-facing text changes.
+- UI strings: `public/_locales/{en,ja,ru,zh_CN,zh_TW}/messages.json`, accessed via `src/utils/i18n.ts` (`t`, `applyI18n`) and `data-i18n` attributes. Update all five locales and the three README translations (`README.ja.md`, `README.ru.md`, `README.zh.md`) when user-facing text changes; `zh_CN` and `zh_TW` share the one Simplified-Chinese `README.zh.md`.
 - Version bumps must stay consistent across `package.json` and `manifest.json` (webpack injects the version; `pnpm check:version` enforces it).

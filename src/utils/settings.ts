@@ -15,8 +15,7 @@ import type {
   DiagnosticsDetailMode,
   RestorePolicy,
 } from '../types';
-import { descriptorToCatalogEffect } from './effects-map';
-import { resolveEffectReference } from './effect-registry';
+import { DEFAULT_RESTORE_POLICY } from '@core/gpu/effect-chain';
 import { resolveEffectChain } from './effect-chain-templates';
 import {
   DEFAULT_COLOR_GRADING,
@@ -25,6 +24,7 @@ import {
   sanitizeColorGrading,
   sanitizeCustomModes,
   sanitizeWhitelist,
+  toCanonicalEffect,
   validateGPUBenchmarkResult,
 } from './validation';
 
@@ -72,42 +72,30 @@ export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   showDiagnostics: false,
   // 'auto' expands on normal videos and compacts on small ones.
   diagnosticsDetail: 'auto',
-  // Fresh/normalized-missing default: `gate` (keep every restore, gate each one).
+  // Fresh/normalized-missing default (single source of truth).
   // The v3→v4 migration maps the legacy `preserveDetail` boolean for existing
   // users, so their behavior is unchanged.
-  restorePolicy: 'gate',
+  restorePolicy: DEFAULT_RESTORE_POLICY,
 };
 
 /**
  * Ensure effects in custom modes stay in sync with the effective catalog.
  *
- * Each persisted effect is resolved through the engine seam:
- * - resolved  → canonicalized to the descriptor's catalog shape, merging user
- *               params over catalog defaults (user values win);
+ * Each persisted effect is canonicalized through the shared trust-boundary
+ * helper (`toCanonicalEffect`):
+ * - resolved  → rebuilt from the descriptor, with user params that pass the
+ *               descriptor schema's range/known-key checks;
  * - unresolved → a well-formed new-style reference for a backend this device
  *               does not have is preserved as-is (cross-device forward compat);
  * - unknown   → legacy entry with unknown id AND className, dropped.
  */
 export function synchronizeEffectsForCustomModes(modes: CustomMode[]): CustomMode[] {
-  return modes.map(mode => {
-    const synchronizedEffects = mode.effects
-      .map(effectInMode => {
-        const resolution = resolveEffectReference(effectInMode);
-
-        if (resolution.status === 'unresolved') return effectInMode;
-        if (resolution.status === 'unknown') return null;
-
-        const catalogEffect = descriptorToCatalogEffect(resolution.effect.descriptor);
-        // Preserve user-customized params (e.g. CAS sharpness) over catalog defaults
-        if (effectInMode.params && Object.keys(effectInMode.params).length > 0) {
-          return { ...catalogEffect, params: { ...catalogEffect.params, ...effectInMode.params } };
-        }
-        return catalogEffect;
-      })
-      .filter((effect): effect is EnhancementEffect => !!effect);
-
-    return { ...mode, effects: synchronizedEffects };
-  });
+  return modes.map(mode => ({
+    ...mode,
+    effects: mode.effects
+      .map(toCanonicalEffect)
+      .filter((effect): effect is EnhancementEffect => !!effect),
+  }));
 }
 
 function describeStoredType(value: unknown): string {
@@ -281,18 +269,9 @@ export function normalizeLocalSettings(data: Record<string, unknown>): LocalSett
  */
 async function getSyncedSettings(): Promise<SyncedSettings> {
   return new Promise(resolve => {
-    chrome.storage.sync.get([
-      'selectedModeId',
-      'targetResolutionSetting',
-      'whitelistEnabled',
-      'whitelist',
-      'customModes',
-      'enableCrossOriginFix',
-      'autoEnableOnWhitelist',
-      'autoEnableSettleMs',
-      'enableHotkey',
-      'colorGrading',
-    ], (data) => {
+    // Read every key: the normalizer ignores unknown ones, so a setting added
+    // to the defaults can never be silently omitted here.
+    chrome.storage.sync.get(null, (data) => {
       resolve(normalizeSyncedSettings(data));
     });
   });
@@ -303,15 +282,9 @@ async function getSyncedSettings(): Promise<SyncedSettings> {
  */
 export async function getLocalSettings(): Promise<LocalSettings> {
   return new Promise(resolve => {
-    chrome.storage.local.get([
-      'performanceTier',
-      'gpuBenchmarkResult',
-      'hasCompletedOnboarding',
-      'showDiagnostics',
-      'diagnosticsDetail',
-      'restorePolicy',
-      'preserveDetail',
-    ], (data) => {
+    // Read every key: unknown keys are ignored by the normalizer, and the
+    // legacy `preserveDetail` key must still reach normalizeLocalSettings.
+    chrome.storage.local.get(null, (data) => {
       resolve(normalizeLocalSettings(data));
     });
   });
@@ -421,27 +394,10 @@ export async function saveLocalSettings(settings: Partial<LocalSettings>): Promi
  * Save settings (legacy API compatible, automatically splits into sync and local)
  */
 export async function saveSettings(settings: Partial<Anime4KWebExtSettings>): Promise<void> {
-  const syncKeys: (keyof SyncedSettings)[] = [
-    'selectedModeId',
-    'targetResolutionSetting',
-    'whitelistEnabled',
-    'whitelist',
-    'customModes',
-    'enableCrossOriginFix',
-    'autoEnableOnWhitelist',
-    'autoEnableSettleMs',
-    'enableHotkey',
-    'colorGrading',
-  ];
+  // Derived from the defaults so a new default can never be forgotten here.
+  const syncKeys = Object.keys(DEFAULT_SYNCED_SETTINGS) as (keyof SyncedSettings)[];
 
-  const localKeys: (keyof LocalSettings)[] = [
-    'performanceTier',
-    'gpuBenchmarkResult',
-    'hasCompletedOnboarding',
-    'showDiagnostics',
-    'diagnosticsDetail',
-    'restorePolicy',
-  ];
+  const localKeys = Object.keys(DEFAULT_LOCAL_SETTINGS) as (keyof LocalSettings)[];
 
   const syncSettings: Partial<Record<keyof SyncedSettings, unknown>> = {};
   const localSettings: Partial<Record<keyof LocalSettings, unknown>> = {};

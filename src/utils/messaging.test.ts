@@ -271,6 +271,38 @@ describe('onMessage', () => {
     expect(result).toBeUndefined();
   });
 
+  it('accepts a minimal message for every RuntimeMessage variant', () => {
+    // Typed record: a new union variant fails to compile until a sample is added.
+    const samples: Record<RuntimeMessage['type'], RuntimeMessage> = {
+      SETTINGS_UPDATED: { type: 'SETTINGS_UPDATED' },
+      URL_UPDATED: { type: 'URL_UPDATED', url: 'https://example.com' },
+      OPEN_OPTIONS_PAGE: { type: 'OPEN_OPTIONS_PAGE' },
+      OPEN_ONBOARDING: { type: 'OPEN_ONBOARDING' },
+      WHITELIST_UPDATED: { type: 'WHITELIST_UPDATED' },
+      TOGGLE_ENHANCEMENT: { type: 'TOGGLE_ENHANCEMENT' },
+    };
+
+    const handler = vi.fn();
+    onMessage(handler);
+    const listener = vi.mocked(chrome.runtime.onMessage.addListener).mock.calls[0]![0]!;
+    const sendResponse = vi.fn();
+
+    for (const message of Object.values(samples)) {
+      listener(message, {}, sendResponse);
+      expect(handler).toHaveBeenLastCalledWith(message, {}, sendResponse);
+    }
+    expect(handler).toHaveBeenCalledTimes(Object.keys(samples).length);
+  });
+
+  it('rejects an unknown type string', () => {
+    const handler = vi.fn();
+    onMessage(handler);
+    const listener = vi.mocked(chrome.runtime.onMessage.addListener).mock.calls[0]![0]!;
+
+    expect(listener({ type: 'NOT_A_RUNTIME_MESSAGE' }, {}, vi.fn())).toBe(false);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('multiple listeners can be registered independently', () => {
     const handler1 = vi.fn();
     const handler2 = vi.fn();

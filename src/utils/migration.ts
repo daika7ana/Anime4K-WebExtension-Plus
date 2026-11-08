@@ -9,8 +9,8 @@
  */
 
 import type { CustomMode, EnhancementEffect, PerformanceTier } from '../types';
-import { AVAILABLE_EFFECTS } from './effects-map';
-import { DEFAULT_COLOR_GRADING } from './validation';
+import { DEFAULT_COLOR_GRADING, toCanonicalEffect } from './validation';
+import { AVAILABLE_EFFECT_IDS } from './effects-map';
 import { DEFAULT_SYNCED_SETTINGS, DEFAULT_LOCAL_SETTINGS } from './settings';
 
 // v1 mode definitions (legacy format). Stored data is untrusted, so every
@@ -23,31 +23,17 @@ interface V1EnhancementMode {
 }
 
 /**
- * Map a single stored v1 effect onto its catalog entry.
+ * Map a single stored v1 effect onto its catalog entry via the shared
+ * canonicalizer. Malformed/unknown entries are dropped rather than throwing.
  *
- * Malformed entries (null, missing/non-string id, or an id not present in the
- * catalog) are dropped rather than throwing. When the catalog effect declares
- * default params, the stored user params are merged over them so customized
- * values win and are not silently lost.
+ * The user-selectable allowlist is kept so this shipped step resolves exactly
+ * the effect set it always has: the canonicalizer also knows hidden/system
+ * effects (e.g. ColorAdjust), which v1 modes must not gain on migration.
  */
-function syncV1Effect(raw: unknown): EnhancementEffect | undefined {
-    if (!raw || typeof raw !== 'object') return undefined;
-
-    const effect = raw as { id?: unknown; params?: unknown };
-    if (typeof effect.id !== 'string') return undefined;
-
-    const catalogEffect = AVAILABLE_EFFECTS.find(ae => ae.id === effect.id);
-    if (!catalogEffect) return undefined;
-
-    const merged: EnhancementEffect = { ...catalogEffect };
-    const storedParams = effect.params;
-    if (storedParams && typeof storedParams === 'object' && !Array.isArray(storedParams)) {
-        merged.params = {
-            ...(catalogEffect.params ?? {}),
-            ...(storedParams as Record<string, number>),
-        };
-    }
-    return merged;
+function syncV1Effect(raw: unknown): EnhancementEffect | null {
+    const effect = toCanonicalEffect(raw);
+    if (!effect) return null;
+    return (AVAILABLE_EFFECT_IDS as readonly string[]).includes(effect.id) ? effect : null;
 }
 
 // Config version

@@ -3,12 +3,14 @@
  * Tests using real Anime4K effects
  */
 
-import type { PerformanceTier, GPUBenchmarkResult, EnhancementEffect, BenchmarkProgress, DestroyablePipeline, GPUAdapterWithInfo, Dimensions } from '@/types';
+import type { PerformanceTier, GPUBenchmarkResult, EnhancementEffect, BenchmarkProgress, DestroyablePipeline, GPUAdapterWithInfo, Dimensions, RestorePolicy } from '@/types';
+import { PERFORMANCE_TIERS } from '@/constants';
 import type { BackendRegistry } from 'anime4k-webgpu-async';
 import { resolveEffectChain } from '@utils/effect-chain-templates';
 import { resolveEffectReference, type EffectResolution } from '@utils/effect-registry';
 import { gpuResourceCache } from '@core/gpu/gpu-resource-cache';
 import { compileEffectChain, destroyPipelines } from './effect-chain-compiler';
+import { DEFAULT_RESTORE_POLICY } from './effect-chain';
 import { createEffectCompiler, derivePostEpilogueFlags, deriveRestoreFlags, deriveUpscaleFactors } from './compile-policy';
 import { selectGatedRestoreOptions } from '@core/effects/gated-restore';
 
@@ -57,16 +59,11 @@ const DEFAULT_BENCHMARK_FPS_TARGET = 24;
  */
 
 /**
- * Ordered performance tiers from lightest → heaviest. This is the single
- * source of truth for tier ordering, shared by the benchmark loop and the
- * pure recommendation policy.
+ * Ordered performance tiers from lightest → heaviest, re-exported from the
+ * shared constants module so the benchmark loop and the recommendation policy
+ * cannot drift from settings validation.
  */
-export const PERFORMANCE_TIER_ORDER = [
-    'performance',
-    'balanced',
-    'quality',
-    'ultra',
-] as const satisfies readonly PerformanceTier[];
+export const PERFORMANCE_TIER_ORDER = PERFORMANCE_TIERS;
 
 /** Deterministic fallback used when no tier satisfies the budget policy. */
 export const FALLBACK_PERFORMANCE_TIER: PerformanceTier = 'performance';
@@ -167,13 +164,21 @@ async function safeDestroyPipelines(device: GPUDevice, pipelines: DestroyablePip
     destroyPipelines(pipelines);
 }
 
+/** Options for {@link runGPUBenchmark}. */
+export interface GPUBenchmarkOptions {
+    /** Restore policy to measure; defaults to the product default. */
+    restorePolicy?: RestorePolicy;
+}
+
 /**
  * Run GPU performance benchmark
  * Test processing time for each tier using real Anime4K effects
  */
 export async function runGPUBenchmark(
-    onProgress?: (progress: BenchmarkProgress) => void
+    onProgress?: (progress: BenchmarkProgress) => void,
+    options?: GPUBenchmarkOptions,
 ): Promise<GPUBenchmarkResult> {
+    const restorePolicy = options?.restorePolicy ?? DEFAULT_RESTORE_POLICY;
     const tiers = PERFORMANCE_TIER_ORDER;
     const samplesByTier: TierFrameSamples = {};
     // Infinity means "this tier was never measured": validateGPUBenchmarkResult
@@ -256,7 +261,10 @@ export async function runGPUBenchmark(
             await device.queue.onSubmittedWorkDone();
 
             const warmupEffects = resolveEffectChain('A+A', 'performance');
-            await runEffectChainTest(device, inputTexture, warmupEffects, Anime4K);
+            await runEffectChainTest(
+                device, inputTexture, warmupEffects, Anime4K,
+                undefined, undefined, restorePolicy,
+            );
             console.log('[GPUBenchmark] Global warmup complete');
         }
 
@@ -301,7 +309,7 @@ export async function runGPUBenchmark(
 
                 // Run the test
                 const { avgTime, maxTime, samples } = await runWithTimeout(
-                    runEffectChainTest(device, inputTexture, effects, Anime4K, undefined, () => aborted),
+                    runEffectChainTest(device, inputTexture, effects, Anime4K, undefined, () => aborted, restorePolicy),
                     TEST_TIMEOUT_MS
                 );
 
@@ -383,6 +391,8 @@ export async function runEffectChainTest(
     sourceDimensions: Dimensions = { width: TEST_WIDTH, height: TEST_HEIGHT },
     /** Polled once per batch; when true the test stops and destroys its pipelines. */
     shouldAbort?: () => boolean,
+    /** Restore policy to measure. Defaults to the product default. */
+    restorePolicy: RestorePolicy = DEFAULT_RESTORE_POLICY,
 ): Promise<{ avgTime: number; maxTime: number; samples: number[] }> {
     // Build pipelines through the shared effect-chain compiler (lockstep with
     // the renderer's pipeline builder). The benchmark's device, warmup, batching
@@ -406,11 +416,13 @@ export async function runEffectChainTest(
 
     const upscaleFactors = deriveUpscaleFactors(effects, resolutions);
 
-    // Benchmark geometry uses the same restore policy as the renderer's
-    // new default ('gate'): no restore is dropped, and each one is gated by the
-    // same resolution-dependent profile. The role flags come from the
-    // resolved descriptor category (helpers are never restores).
+    // Measure the same restore policy the caller's renderer uses (threaded in
+    // from the UI). The role flags come from the resolved descriptor category
+    // (helpers are never restores).
     const restoreFlags = deriveRestoreFlags(resolutions);
+    const gating = restorePolicy === 'gate'
+        ? selectGatedRestoreOptions(targetDimensions)
+        : null;
 
     // Color-category effects (color grading) must run AFTER the deferred
     // ClampHighlightsApply epilogue, exactly as the renderer's pipeline builder
@@ -427,7 +439,7 @@ export async function runEffectChainTest(
         downscaleCtor: DownscaleClass,
         restoreFlags,
         postEpilogueFlags,
-        restoreSuppression: 'gate',
+        restoreSuppression: restorePolicy,
         compileEffect: createEffectCompiler({
             device,
             registry,
@@ -435,7 +447,7 @@ export async function runEffectChainTest(
             resources: gpuResourceCache,
             sourceDimensions,
             isStale: () => false,
-            gating: selectGatedRestoreOptions(targetDimensions),
+            gating,
             logging: {
                 registryFailure: (effect, _backendId, error) => {
                     console.warn(`[GPUBenchmark] Registry compile failed for ${effect.className}:`, error);

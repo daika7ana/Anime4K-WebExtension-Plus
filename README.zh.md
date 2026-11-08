@@ -19,7 +19,7 @@
 - 🛡️ 广泛兼容: 适配 Shadow DOM、iframe 及跨域视频源，突破技术限制，覆盖绝大多数视频网站。
 - 📋 按需启用机制: 支持精准白名单策略，仅在指定站点生效，避免资源浪费与页面干扰。
 - 🌈 现代化 UI 设计: 遵循 Material Design 规范，自适应 浅色/深色/跟随系统 主题，视觉体验舒适流畅。
-- 🌐 国际化支持: 支持中、英、日、俄等多国语言，服务全球用户。
+- 🌐 国际化支持: 支持简体中文、繁体中文、英语、日语、俄语五种语言，服务全球用户。
 
 > [!WARNING]
 > 此拓展无法作用于有Encrypted Media Extensions (EME) 或 DRM 保护的视频网站，如Netflix。
@@ -31,11 +31,15 @@
 #### 使用预构建包
 
 1. 前往[GitHub Releases](https://github.com/daika7ana/Anime4K-WebExtension-Plus/releases/latest)页面
-2. 在"Assets"部分下载最新构建的 `anime4k-webextension-plus.zip`
-3. 解压zip文件
-4. 在浏览器中加载解压后的目录：
+2. 在"Assets"部分下载对应浏览器的构建包：
+   - Chrome: `anime4k-webextension-plus-chrome.zip`
+   - Edge: `anime4k-webextension-plus-edge.zip`
+   - Firefox: `anime4k-webextension-plus-firefox.xpi`（已签名，同时以未上架（unlisted）形式发布在 AMO）
+3. Chrome/Edge 解压压缩包（Firefox 的 `.xpi` 可直接安装）
+4. 在浏览器中加载：
    - Chrome: 打开拓展页面(`chrome://extensions`) → 启用"开发者模式" → "加载已解压的扩展程序" → 选择解压后的目录
    - Edge: 打开拓展页面(`edge://extensions`) → 启用"开发人员模式" → "加载解压缩的扩展" → 选择解压后的目录
+   - Firefox: 在 `about:addons` → 齿轮图标 →「从文件安装附加组件…」中安装已签名的 `.xpi`。从源码构建时：打开 `about:debugging#/runtime/this-firefox` →「临时载入附加组件」→ 选择 `manifest.json`。
 
 #### 从源码安装
 
@@ -53,7 +57,7 @@
 
 1.  **GPU 性能基准测试**：扩展会运行一段简短的基准测试 (目标: 1080p -> 4K 24fps)，评估您的显卡性能。
 2.  **推荐档位**：根据测试结果，扩展会自动为您推荐合适的性能档位 (Performance Tier)：
-    *   🚀 **流畅**: 适合集成显卡或老旧设备，优先保证流畅度。
+    *   🚀 **快速**: 适合集成显卡或老旧设备，优先保证流畅度。
     *   ⚖️ **均衡**: 平衡画质与性能，适合大多数中端设备。
     *   🎨 **画质**: 提供更好的画面细节，适合独立显卡用户。
     *   🔬 **极致**: 最高画质，需要较强的显卡性能支持。
@@ -73,7 +77,7 @@
 *   **性能档位 (Performance Tier)**: 快速切换四个预设档位。
     *   *注意：当选择了“自定义模式”时，性能档位将不可用，因为自定义模式由具体的着色器组合决定。*
 *   **增强模式 (Enhancement Mode)**:
-    *   **内置模式**: 如 Mode A, Mode B, Mode C 等经典 Anime4K 预设。
+    *   **内置模式**: 六个 Anime4K 预设（Mode A / B / C / A+A / B+B / C+A）。
     *   **自定义模式**: 您自己创建或导入的高级模式。
 *   **分辨率 (Resolution)**: 设置输出分辨率目标（x2 倍率或固定 1080p/4K 等）。
 *   **白名单 (Whitelist)**:
@@ -146,3 +150,7 @@ Mode C+A 适用于**干净、无劣化片源（C 类）**且比例 **≥2×** �
 - [chenmozhijin/Anime4K-WebExtension](https://github.com/chenmozhijin/Anime4K-WebExtension) — 本项目 fork 自此仓库
 - [bloc97/Anime4K](https://github.com/bloc97/Anime4K)
 - [Anime4K-WebGPU-Async](https://github.com/daika7ana/Anime4K-WebGPU-Async)
+
+## 隐私
+
+扩展保存的数据及各权限用途见 [PRIVACY.md](./PRIVACY.md)（英文）。扩展不收集、不传输任何数据，所有处理均在本地完成。

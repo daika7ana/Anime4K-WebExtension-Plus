@@ -9,6 +9,7 @@ import {
   listEffectDescriptors,
   resolveEffectReference,
 } from './effect-registry';
+import { extensionEffectDescriptors } from '../core/engines/descriptors';
 
 function expectResolved(idOrEffect: Parameters<typeof resolveEffectReference>[0]) {
   const result = resolveEffectReference(idOrEffect);
@@ -86,6 +87,25 @@ describe('resolveEffectReference', () => {
 
     expect(resolved.descriptor.id).toBe('anime4k/Debanding/Debanding');
     expect(resolved.descriptor.backendId).toBe('core');
+  });
+
+  it('resolves every core descriptor key through the legacy className path', () => {
+    const coreDescriptors = extensionEffectDescriptors.filter(
+      (descriptor) => descriptor.backendId === 'core',
+    );
+    expect(coreDescriptors.length).toBeGreaterThan(0);
+
+    for (const descriptor of coreDescriptors) {
+      const result = resolveEffectReference({
+        id: 'legacy/unknown-id',
+        name: descriptor.name,
+        className: descriptor.key,
+      });
+      expect(result.status).toBe('resolved');
+      if (result.status !== 'resolved') throw new Error('unreachable');
+      expect(result.effect.descriptor.backendId).toBe('core');
+      expect(result.effect.reference.key).toBe(descriptor.key);
+    }
   });
 
   it('preserves a well-formed new-style reference that resolves to nothing', () => {

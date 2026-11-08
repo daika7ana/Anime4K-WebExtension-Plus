@@ -45,6 +45,7 @@ The extension requests the following permissions, used exclusively for video enh
 | `storage` | Save your preferences and settings locally |
 | `tabs` | Detect video elements on web pages |
 | `declarativeNetRequest` | Fix cross-origin video playback issues |
+| `declarativeNetRequestWithHostAccess` | Same cross-origin playback fix on sites where host access is granted |
 | `host_permissions` | Access video elements on websites you visit |
 
 **None of these permissions are used to collect, transmit, or share user data.**

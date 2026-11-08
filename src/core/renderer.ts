@@ -8,6 +8,7 @@ import { gpuResourceCache } from '@core/gpu/gpu-resource-cache';
 import { GpuTimestampProfiler, type ProfilerSnapshot } from '@core/gpu/gpu-timestamp-profiler';
 import { buildEffectPipelines, paramsEqual } from '@core/gpu/pipeline-builder';
 import { destroyPipelines } from '@core/gpu/effect-chain-compiler';
+import { DEFAULT_RESTORE_POLICY } from '@core/gpu/effect-chain';
 import fullscreenTexturedQuadWGSL from '@shaders/fullscreen-textured-quad.wgsl';
 import sampleExternalTextureWGSL from '@shaders/sample-external-texture.wgsl';
 
@@ -30,8 +31,8 @@ export class Renderer {
   private onProgress?: (stage: string | null, current?: number, total?: number) => void;
   /** Whether GPU timestamp profiling should be enabled for this renderer */
   private enableGpuTimings = false;
-  /** Restore-pass policy for the emitted chain (default `'gate'`). */
-  private restorePolicy: RestorePolicy = 'gate';
+  /** Restore-pass policy for the emitted chain (product default). */
+  private restorePolicy: RestorePolicy = DEFAULT_RESTORE_POLICY;
 
   // --- State flags ---
   private destroyed = false;
@@ -96,7 +97,7 @@ export class Renderer {
     this.onFrameRendered = options.onFrameRendered;
     this.onProgress = options.onProgress;
     this.enableGpuTimings = options.enableGpuTimings ?? false;
-    this.restorePolicy = options.restorePolicy ?? 'gate';
+    this.restorePolicy = options.restorePolicy ?? DEFAULT_RESTORE_POLICY;
   }
 
   /**
@@ -124,12 +125,10 @@ export class Renderer {
         throw new RendererInitializationError('Video has no video track.');
       }
 
-      // Request GPU adapter and set power preference based on platform
-      // Use pre-warmed adapter/device if available (pre-requested on content script load)
       this.onProgress?.(t('initGpu', '⏳ Initializing GPU...'));
 
-      // Acquire a ref-counted lease on the shared GPU device. A pre-warmed
-      // device is claimed here and concurrent renderers share one device.
+      // Acquire a ref-counted lease on the shared GPU device; concurrent
+      // renderers share one device.
       this.lease = await GPUDeviceManager.acquireGPUDevice();
       this.device = this.lease.device;
 
@@ -183,6 +182,34 @@ export class Renderer {
   }
 
   /**
+   * Destroys the GPU resources built on the current device, unconfigures the
+   * canvas, invalidates the shader pre-warm cache and (optionally) releases the
+   * per-device resource cache. Callers keep their own bookkeeping — flags,
+   * extra fields, lease release and promise resolution stay at the call site.
+   */
+  private teardownGpuResources(opts: { releaseDeviceCache: boolean; closeBitmap?: boolean }): void {
+    if (this.animationFrameId !== null) {
+      this.video.cancelVideoFrameCallback(this.animationFrameId);
+      this.animationFrameId = null;
+    }
+    this.profiler?.destroy();
+    this.profiler = null;
+    this.pipelines.forEach((pipeline) => pipeline.destroy?.());
+    this.pipelines = [];
+    this.pipelineLabels = [];
+    if (opts.closeBitmap) {
+      this.pendingBitmap?.close();
+      this.pendingBitmap = null;
+    }
+    this.videoFrameTexture?.destroy();
+    // Disassociate the canvas from this device.
+    this.context?.unconfigure();
+    // Shader caches are per-device; the next device needs a fresh pre-warm.
+    GPUDeviceManager.invalidatePreWarm();
+    if (opts.releaseDeviceCache && this.device) gpuResourceCache.release(this.device);
+  }
+
+  /**
    * Tears down every GPU resource acquired during a failed {@link initialize}
    * and releases the device lease. Mirrors the resource half of {@link destroy}
    * (cancelling a loop that may already have been armed, destroying the
@@ -199,25 +226,8 @@ export class Renderer {
     // renderFirstFrameAndStartLoop before a late failure) stops and a loss
     // emitted by the final lease release cannot re-enter recovery.
     this.destroyed = true;
-    const device = this.device;
     try {
-      if (this.animationFrameId !== null) {
-        this.video.cancelVideoFrameCallback(this.animationFrameId);
-        this.animationFrameId = null;
-      }
-      this.profiler?.destroy();
-      this.profiler = null;
-      this.pipelines.forEach((pipeline) => pipeline.destroy?.());
-      this.pipelines = [];
-      this.pipelineLabels = [];
-      this.pendingBitmap?.close();
-      this.pendingBitmap = null;
-      this.videoFrameTexture?.destroy();
-      // Disassociate the canvas from the partially configured device.
-      this.context?.unconfigure();
-      // The next device has a separate shader cache.
-      GPUDeviceManager.invalidatePreWarm();
-      if (device) gpuResourceCache.release(device);
+      this.teardownGpuResources({ releaseDeviceCache: true, closeBitmap: true });
     } catch (cleanupError) {
       console.error('[Anime4KWebExt] Error cleaning up after failed initialization:', cleanupError);
     } finally {
@@ -856,18 +866,8 @@ export class Renderer {
    * recovery that raced a real teardown.
    */
   private abortRecovery(): void {
-    const device = this.device;
     try {
-      this.profiler?.destroy();
-      this.profiler = null;
-      this.pipelines.forEach((pipeline) => pipeline.destroy?.());
-      this.pipelines = [];
-      this.pipelineLabels = [];
-      this.videoFrameTexture?.destroy();
-      // Disassociate the canvas from the replacement device.
-      this.context?.unconfigure();
-      GPUDeviceManager.invalidatePreWarm();
-      if (device) gpuResourceCache.release(device);
+      this.teardownGpuResources({ releaseDeviceCache: true });
     } catch (cleanupError) {
       console.error('[Anime4KWebExt] Error cleaning up after aborted device recovery:', cleanupError);
     } finally {
@@ -990,28 +990,14 @@ export class Renderer {
     // Immediately set the destroy flag to prevent any async operations (e.g., device.lost) from performing unnecessary actions during destruction
     this.destroyed = true;
 
-    // Stop the render loop
-    if (this.animationFrameId) {
-      this.video.cancelVideoFrameCallback(this.animationFrameId);
-      this.animationFrameId = null;
-    }
-
     // Safely destroy all GPU resources
     try {
-      this.profiler?.destroy();
-      this.profiler = null;
-      this.pipelines.forEach(pipeline => {
-        pipeline.destroy?.();
-      });
-      this.pendingBitmap?.close();
-      this.pendingBitmap = null;
+      // Deliberately keeps the shared shader cache: this device may still be
+      // leased by another renderer, and the cache is per-device/shared, so
+      // dropping it would discard that renderer's shader modules.
+      this.teardownGpuResources({ releaseDeviceCache: false, closeBitmap: true });
       this.drmCanvas = null;
       this.drmCtx = null;
-      this.videoFrameTexture?.destroy();
-      // Disassociate the canvas from the GPU device — critical for subsequent reinitialization
-      this.context?.unconfigure();
-      // Invalidate the shader pre-warm cache; the next device has a separate cache.
-      GPUDeviceManager.invalidatePreWarm();
       // Release our lease. The shared device is destroyed only once the last
       // holder releases it. `destroyed` is already set, so the loss this may
       // trigger does not re-enter the recovery path.

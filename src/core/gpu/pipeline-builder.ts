@@ -58,12 +58,13 @@ interface BuildPipelinesParams {
   /** Check if a newer build has superseded this one (generation counter) */
   isStale: () => boolean;
   /**
-   * Restore-pass policy applied to every mode, built-in or custom. Defaults to
-   * `'gate'` (keep every restore, gate each retained restore); `'off'` keeps
-   * every restore without gating; `'trailing'`/`'leading'` drop restores as
-   * documented in `effect-chain.ts`.
+   * Restore-pass policy applied to every mode, built-in or custom. Required so
+   * the builder cannot silently fall back to a policy the renderer did not
+   * choose: `'gate'` keeps every restore and gates each retained restore;
+   * `'off'` keeps every restore without gating; `'trailing'`/`'leading'` drop
+   * restores as documented in `effect-chain.ts`.
    */
-  restorePolicy?: RestorePolicy;
+  restorePolicy: RestorePolicy;
   /**
    * Optional out-parameter receiving one label per built pipeline, in encode
    * order: the effect's `className` for each effect pipeline, `'Downscale'` for
@@ -88,7 +89,7 @@ export async function buildEffectPipelines(params: BuildPipelinesParams): Promis
   const {
     device, videoFrameTexture, video, targetDimensions, effects,
     oldPipelines, preWarmer: pipelinePreWarmer, onProgress, isStale, labels,
-    restorePolicy = 'gate',
+    restorePolicy,
   } = params;
 
   // Wait for the GPU queue to finish before destroying old pipelines to avoid resource contention

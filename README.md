@@ -19,7 +19,7 @@ Significantly improve the image quality of anime videos with the Anime4K real-ti
 - 🛡️ **Broad Compatibility:** Adapts to Shadow DOM, iframes, and cross-origin video sources, breaking through technical limitations to cover the vast majority of video websites.
 - 📋 **On-Demand Activation Mechanism:** Supports precise Whitelist strategy, effective only on specified sites to avoid resource waste and page interference.
 - 🌈 **Modern UI Design:** Follows Material Design guidelines, adapting to Light/Dark/System themes for a comfortable and smooth visual experience.
-- 🌐 **Internationalization Support:** Supports multiple languages including Chinese, English, Japanese, and Russian to serve global users.
+- 🌐 **Internationalization Support:** Supports five locales — English, Japanese, Russian, Simplified Chinese, and Traditional Chinese — to serve global users.
 
 > [!WARNING]
 > This extension does not work on video websites with Encrypted Media Extensions (EME) or DRM protection, such as Netflix.
@@ -31,11 +31,15 @@ Significantly improve the image quality of anime videos with the Anime4K real-ti
 #### Using Pre-built Packages
 
 1. Go to [GitHub Releases](https://github.com/daika7ana/Anime4K-WebExtension-Plus/releases/latest)
-2. Under "Assets", download the latest `anime4k-webextension-plus.zip`
-3. Unzip the downloaded file
-4. Load the unzipped directory in your browser:
+2. Under "Assets", download the build for your browser:
+   - Chrome: `anime4k-webextension-plus-chrome.zip`
+   - Edge: `anime4k-webextension-plus-edge.zip`
+   - Firefox: `anime4k-webextension-plus-firefox.xpi` (signed; also published to AMO as an unlisted add-on)
+3. Unzip the Chrome/Edge archive (the Firefox `.xpi` installs directly)
+4. Load it in your browser:
    - Chrome: Open extensions page (`chrome://extensions`) → Enable "Developer mode" → "Load unpacked" → Select the unzipped directory
    - Edge: Open extensions page (`edge://extensions`) → Enable "Developer mode" → "Load unpacked" → Select the unzipped directory
+   - Firefox: Install the signed `.xpi` from `about:addons` → gear icon → "Install Add-on From File…". For a source build, open `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" → select `manifest.json`.
 
 #### From Source Code
 
@@ -53,7 +57,7 @@ After installing the extension, an onboarding page will automatically open. For 
 
 1.  **GPU Benchmark**: The extension will run a short benchmark (Target: 1080p -> 4K 24fps) to evaluate your graphics card performance.
 2.  **Recommended Tier**: Based on the results, the extension will automatically recommend a suitable Performance Tier:
-    *   🚀 **Performance**: Best for integrated graphics or older devices, prioritizing smoothness.
+    *   🚀 **Fast**: Best for integrated graphics or older devices, prioritizing smoothness.
     *   ⚖️ **Balanced**: Balances quality and performance, suitable for most mid-range devices.
     *   🎨 **Quality**: Provides better image detail, suitable for discrete graphics cards.
     *   🔬 **Ultra**: Maximum quality, requires strong graphics card performance.
@@ -72,7 +76,7 @@ Click the Anime4K extension icon in the browser toolbar to open the quick settin
 *   **Performance Tier**: Quickly switch between four presets.
     *   *Note: When a "Custom Mode" is selected, the Performance Tier is unavailable because custom modes are defined by their specific shader combinations.*
 *   **Enhancement Mode**:
-    *   **Built-in Modes**: Classic Anime4K presets like Mode A, Mode B, Mode C.
+    *   **Built-in Modes**: The six Anime4K presets — Mode A, B, C, A+A, B+B, C+A.
     *   **Custom Modes**: Advanced modes created or imported by you.
 *   **Resolution**: Set the target output resolution (x2 scaling or fixed 1080p/4K, etc.).
 *   **Whitelist**:
@@ -145,3 +149,7 @@ This guidance is derived from [bloc97/Anime4K](https://github.com/bloc97/Anime4K
 - [chenmozhijin/Anime4K-WebExtension](https://github.com/chenmozhijin/Anime4K-WebExtension) — Original repository this project is forked from
 - [bloc97/Anime4K](https://github.com/bloc97/Anime4K)
 - [Anime4K-WebGPU-Async](https://github.com/daika7ana/Anime4K-WebGPU-Async)
+
+## Privacy
+
+See [PRIVACY.md](./PRIVACY.md) for what the extension stores and why it requests each permission — no data is collected or transmitted, and all processing stays on your device.
