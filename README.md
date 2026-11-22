@@ -14,7 +14,7 @@ Significantly improve the image quality of anime videos with the Anime4K real-ti
 - 🚀 **Real-time Super-Resolution:** Leverage advanced WebGPU technology to achieve low-latency, high-performance real-time video super-resolution enhancement directly in the browser.
 - ⚡ **Multiple Performance Tiers:** Offers four preset modes: Fast/Balanced/Quality/Ultra, and supports Custom Modes to flexibly balance image quality improvement and hardware load.
 - 📊 **Hardware Performance Evaluation:** Built-in GPU benchmark test to recommend the best super-resolution tier for your hardware.
-- 📏 **Flexible Resolution Control:** Supports 2x/4x/8x upscaling factors, or can lock to target resolutions like 2K/4K to meet diverse viewing needs.
+- 📏 **Flexible Resolution Control:** Supports 2x/4x/8x upscaling factors, or can fit output to target resolutions like 2K/4K to meet diverse viewing needs.
 - ✨ **One-Click Enhance:** A purple "✨ Enhance" button automatically appears on the video player for one-click image quality boost.
 - 🛡️ **Broad Compatibility:** Adapts to Shadow DOM, iframes, and cross-origin video sources, breaking through technical limitations to cover the vast majority of video websites.
 - 📋 **On-Demand Activation Mechanism:** Supports precise Whitelist strategy, effective only on specified sites to avoid resource waste and page interference.
@@ -78,7 +78,7 @@ Click the Anime4K extension icon in the browser toolbar to open the quick settin
 *   **Enhancement Mode**:
     *   **Built-in Modes**: The six Anime4K presets — Mode A, B, C, A+A, B+B, C+A.
     *   **Custom Modes**: Advanced modes created or imported by you.
-*   **Resolution**: Set the target output resolution (x2 scaling or fixed 1080p/4K, etc.).
+*   **Resolution**: Set the target output resolution (x2 scaling, or 1080p/4K as a bounding box, etc.).
 *   **Whitelist**:
     *   Quickly add the current page, domain, or parent path to the whitelist.
     *   Enable/disable the global whitelist feature.
@@ -88,7 +88,7 @@ Click the Anime4K extension icon in the browser toolbar to open the quick settin
 Click the **"Settings"** button at the bottom of the panel to access the detailed settings page:
 
 #### 1. General Settings
-*   **Appearance**: Switch between Light/Dark themes.
+*   **Appearance**: Switch between Light/Dark/Auto (System) themes.
 *   **Compatibility**: Enable **"Cross-Origin Compatibility Mode"** to fix videos that fail to enhance due to browser security policies (common with nested third-party players).
 
 #### 2. Performance Settings
@@ -133,7 +133,7 @@ The four performance tiers (Fast / Balanced / Quality / Ultra) are a **GPU budge
 
 ### Target Resolution
 
-The default target is the `x2` multiplier. `Match Display` is an option you can select: it sizes the chain to your monitor at the device-pixel ratio (capped at 8K). Fixed targets (720p / 1080p / 2K / 4K), other multipliers (x4 / x8) and a `Native` target are available when you want to force a specific output size.
+The default target is the `x2` multiplier. `Match Display` is an option you can select: it sizes the chain to your monitor at the device-pixel ratio (capped at 8K). Fixed targets (720p / 1080p / 2K / 4K) act as a bounding box: the output keeps the source aspect ratio and fits inside it (a 4:3 source at 4K renders 2880×2160, a 16:9 source 3840×2160). Other multipliers (x4 / x8) scale the source dimensions by that factor; `Native` renders at the source size.
 
 ### Optional Effects & Notes
 
