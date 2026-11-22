@@ -78,6 +78,14 @@ export function isUrlWhitelisted(url: string, rules: WhitelistRule[]): boolean {
 }
 
 /**
+ * Tell the background/content layer to re-evaluate the current tab's
+ * whitelist state.
+ */
+export function notifyWhitelistUpdated(): void {
+  sendMessage({ type: 'WHITELIST_UPDATED' });
+}
+
+/**
  * Add a new rule to the whitelist
  * @param pattern Wildcard pattern
  * @param enabled Whether the rule is enabled
@@ -98,16 +106,14 @@ export async function addWhitelistRule(pattern: string, enabled: boolean = true)
     existingRule.enabled = true;
     await saveSettings({ whitelist: newWhitelist });
 
-    // Notify that the whitelist has been updated
-    sendMessage({ type: 'WHITELIST_UPDATED' });
+    notifyWhitelistUpdated();
     return;
   }
 
   newWhitelist.push(newRule);
   await saveSettings({ whitelist: newWhitelist });
 
-  // Notify that the whitelist has been updated
-  sendMessage({ type: 'WHITELIST_UPDATED' });
+  notifyWhitelistUpdated();
 }
 
 /**
@@ -130,8 +136,7 @@ export async function removeWhitelistRules(patterns: string[]): Promise<void> {
 
   await saveSettings({ whitelist: newWhitelist });
 
-  // Notify that the whitelist has been updated
-  sendMessage({ type: 'WHITELIST_UPDATED' });
+  notifyWhitelistUpdated();
 }
 
 /**
@@ -154,8 +159,7 @@ export async function updateWhitelistRule(oldPattern: string, update: boolean | 
       }
       await saveSettings({ whitelist });
 
-      // Notify that the whitelist has been updated
-      sendMessage({ type: 'WHITELIST_UPDATED' });
+      notifyWhitelistUpdated();
     }
   }
 }

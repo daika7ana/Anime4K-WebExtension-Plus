@@ -20,6 +20,9 @@ export const PERFORMANCE_TIERS = [
   'ultra',
 ] as const satisfies readonly PerformanceTier[];
 
+/** Deterministic fallback used when no tier satisfies the budget policy. */
+export const FALLBACK_PERFORMANCE_TIER: PerformanceTier = 'performance';
+
 /** Valid target-resolution setting ids (single source of truth). */
 export const RESOLUTION_SETTINGS = [
   'x2',

@@ -4,7 +4,8 @@ import { saveLocalSettings } from '@utils/settings';
 import { sendMessage } from '@utils/messaging';
 import { t, applyI18n, TIER_DISPLAY } from '@utils/i18n';
 import type { BenchmarkProgress } from '@/types';
-import { runGPUBenchmark } from '@core/gpu/gpu-benchmark';
+import { runGPUBenchmark, isBenchmarkResultComplete } from '@core/gpu/gpu-benchmark';
+import { renderBenchmarkProgress } from '../benchmark-progress';
 import { themeManager } from '../theme-manager';
 import type { PerformanceTier, GPUBenchmarkResult } from '@/types';
 
@@ -51,17 +52,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         progressContainer.style.display = 'block';
 
         try {
-            benchmarkResult = await runGPUBenchmark((progress: BenchmarkProgress) => {
-                progressFill.style.width = `${progress.progress * 100}%`;
-                if (progress.completed) {
-                    progressText.textContent = t('testComplete', 'Test complete!');
-                } else {
-                    // Convert tier key to internationalized text
-                    const tierKey = `tier${progress.tier.charAt(0).toUpperCase()}${progress.tier.slice(1)}` as const;
-                    const tierName = t(tierKey, progress.tier);
-                    progressText.textContent = t('testingTier', `Testing ${tierName}...`, [tierName]);
-                }
-            });
+            benchmarkResult = await runGPUBenchmark((progress: BenchmarkProgress) =>
+                renderBenchmarkProgress(progress, progressFill, progressText),
+            );
+
+            // A partial run leaves unmeasured tiers at Infinity and would fail
+            // validation on read; fall into the existing failure path instead.
+            if (!isBenchmarkResultComplete(benchmarkResult)) {
+                throw new Error('Benchmark did not complete all tiers');
+            }
 
             selectedTier = benchmarkResult.tier;
 

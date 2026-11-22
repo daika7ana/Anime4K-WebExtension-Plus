@@ -4,7 +4,7 @@
  */
 
 import type { PerformanceTier, GPUBenchmarkResult, EnhancementEffect, BenchmarkProgress, DestroyablePipeline, GPUAdapterWithInfo, Dimensions, RestorePolicy } from '@/types';
-import { PERFORMANCE_TIERS } from '@/constants';
+import { PERFORMANCE_TIERS, FALLBACK_PERFORMANCE_TIER } from '@/constants';
 import type { BackendRegistry } from 'anime4k-webgpu-async';
 import { resolveEffectChain } from '@utils/effect-chain-templates';
 import { resolveEffectReference, type EffectResolution } from '@utils/effect-registry';
@@ -65,11 +65,21 @@ const DEFAULT_BENCHMARK_FPS_TARGET = 24;
  */
 export const PERFORMANCE_TIER_ORDER = PERFORMANCE_TIERS;
 
-/** Deterministic fallback used when no tier satisfies the budget policy. */
-export const FALLBACK_PERFORMANCE_TIER: PerformanceTier = 'performance';
-
 /** Fraction of the frame budget the average frame time must stay below. */
 export const AVG_FRAME_BUDGET_RATIO = 0.9;
+
+/**
+ * True when every tier has a finite score AND max score. A partial run leaves
+ * unmeasured tiers at Infinity; such a result is rejected by
+ * `validateGPUBenchmarkResult` (src/utils/validation.ts) on read, so callers
+ * must not persist it. Must stay consistent with that read-side validator,
+ * which checks both maps over `PERFORMANCE_TIERS`.
+ */
+export function isBenchmarkResultComplete(result: GPUBenchmarkResult): boolean {
+    return PERFORMANCE_TIERS.every(
+        (tier) => Number.isFinite(result.scores[tier]) && Number.isFinite(result.maxScores[tier]),
+    );
+}
 
 /** Options for the benchmark → tier policy. */
 export interface TierRecommendationOptions {
@@ -181,8 +191,8 @@ export async function runGPUBenchmark(
     const restorePolicy = options?.restorePolicy ?? DEFAULT_RESTORE_POLICY;
     const tiers = PERFORMANCE_TIER_ORDER;
     const samplesByTier: TierFrameSamples = {};
-    // Infinity means "this tier was never measured": validateGPUBenchmarkResult
-    // rejects such a result, so a partial run is not persisted.
+    // Infinity means "this tier was never measured". Persistence is guarded at
+    // the save sites (see isBenchmarkResultComplete), so a partial run is not stored.
     const scores = Object.fromEntries(
         PERFORMANCE_TIER_ORDER.map((tier) => [tier, Infinity] as const),
     ) as Record<PerformanceTier, number>;
@@ -566,10 +576,9 @@ function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
     // The loser of the race may settle later (e.g. an aborted chain test);
     // observe it so an abandoned run cannot raise an unhandled rejection.
     promise.catch(() => { /* observed here or intentionally abandoned */ });
-    return Promise.race([
-        promise,
-        new Promise<T>((_, reject) =>
-            setTimeout(() => reject(new Error('Timeout')), timeoutMs)
-        ),
-    ]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timeout')), timeoutMs);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }

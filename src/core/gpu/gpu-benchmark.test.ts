@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { installGPUMock, removeGPUMock } from '@/test/webgpu-mock';
 import type { MockGPUObjects } from '@/test/webgpu-mock';
-import type { BenchmarkProgress, EnhancementEffect } from '@/types';
+import type { BenchmarkProgress, EnhancementEffect, GPUBenchmarkResult } from '@/types';
 
 // ─── Mock WGSL shader files (used by effect classes imported via resolveEffectChain) ───
 vi.mock('@shaders/cas.wgsl', () => ({ default: '// mock' }));
@@ -74,9 +74,10 @@ import {
   tierMeetsBudget,
   sanitizeFrameSamples,
   computeFrameBudget,
+  isBenchmarkResultComplete,
   PERFORMANCE_TIER_ORDER,
-  FALLBACK_PERFORMANCE_TIER,
 } from './gpu-benchmark';
+import { FALLBACK_PERFORMANCE_TIER } from '@/constants';
 import * as gatedRestore from '@core/effects/gated-restore';
 
 // ─── Simple mock effects for the benchmark chain ───
@@ -299,6 +300,48 @@ describe('runGPUBenchmark', () => {
       destroy: ReturnType<typeof vi.fn>;
     };
     expect(texture.destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// Completeness gate (must match validateGPUBenchmarkResult's read-side check)
+// ────────────────────────────────────────────────────────────────────────────
+
+describe('isBenchmarkResultComplete', () => {
+  const scores = { performance: 10, balanced: 20, quality: 30, ultra: 40 };
+
+  function result(overrides: Partial<GPUBenchmarkResult> = {}): GPUBenchmarkResult {
+    return {
+      tier: 'performance',
+      scores: { ...scores },
+      maxScores: { performance: 11, balanced: 21, quality: 31, ultra: 41 },
+      timestamp: 0,
+      adapterInfo: '{}',
+      ...overrides,
+    };
+  }
+
+  it('returns true when every tier score and max score is finite', () => {
+    expect(isBenchmarkResultComplete(result())).toBe(true);
+  });
+
+  it('returns false when a score is Infinity', () => {
+    expect(
+      isBenchmarkResultComplete(result({ scores: { ...scores, quality: Infinity } })),
+    ).toBe(false);
+  });
+
+  it('returns false when a max score is Infinity or missing', () => {
+    expect(
+      isBenchmarkResultComplete(
+        result({ maxScores: { performance: 11, balanced: 21, quality: Infinity, ultra: 41 } }),
+      ),
+    ).toBe(false);
+
+    const missing = { performance: 11, balanced: 21, quality: 31 } as Record<string, number>;
+    expect(
+      isBenchmarkResultComplete(result({ maxScores: missing as GPUBenchmarkResult['maxScores'] })),
+    ).toBe(false);
   });
 });
 

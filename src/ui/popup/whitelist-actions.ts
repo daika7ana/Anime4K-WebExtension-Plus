@@ -1,6 +1,6 @@
 // whitelist-actions.ts — Whitelist toggle, add-rule, and remove-rule handlers
 import { getSettings, saveSettings } from '@utils/settings';
-import { addWhitelistRule, getMatchingWhitelistRules, removeWhitelistRules } from '@utils/whitelist';
+import { addWhitelistRule, getMatchingWhitelistRules, notifyWhitelistUpdated, removeWhitelistRules } from '@utils/whitelist';
 import { showToast } from '../common/toast';
 import { t } from '@utils/i18n';
 import type { WhitelistRule } from '../../types';
@@ -33,6 +33,7 @@ export function initWhitelistActions(opts: {
   whitelistToggle.addEventListener('change', async () => {
     try {
       await saveSettings({ whitelistEnabled: whitelistToggle.checked });
+      notifyWhitelistUpdated();
       console.log('Whitelist enabled:', whitelistToggle.checked);
     } catch (error) {
       console.error('Error saving whitelist toggle:', error);

@@ -1,4 +1,5 @@
 import { getSettings, getLocalSettings } from '@utils/settings';
+import { FALLBACK_PERFORMANCE_TIER } from '@/constants';
 import { ensureLatestConfig } from '@utils/migration';
 import { onMessage, sendTabMessage } from '@utils/messaging';
 
@@ -48,7 +49,7 @@ async function checkBenchmarkCrash(): Promise<void> {
     console.warn('[Background] Previous benchmark may have crashed, using safe defaults');
 
     await chrome.storage.local.set({
-      performanceTier: 'performance',
+      performanceTier: FALLBACK_PERFORMANCE_TIER,
       hasCompletedOnboarding: true,
     });
     await chrome.storage.local.remove('_benchmarkInProgress');

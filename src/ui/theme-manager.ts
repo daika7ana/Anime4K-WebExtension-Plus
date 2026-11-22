@@ -85,17 +85,19 @@ function getTheme(): ThemeMode {
   return currentTheme;
 }
 
-let initialized = false;
+let initPromise: Promise<void> | null = null;
 
 /**
  * Load the saved theme and start following system preference.
- * Call once per page entry; safe to call again (no-op).
+ * Call once per page entry; safe to call again (returns the same promise).
+ * Awaiting it guarantees getTheme() reflects storage rather than the default.
  */
-function initTheme(): void {
-  if (initialized) return;
-  initialized = true;
-  loadTheme();
-  setupSystemThemeListener();
+function initTheme(): Promise<void> {
+  if (!initPromise) {
+    setupSystemThemeListener();
+    initPromise = loadTheme();
+  }
+  return initPromise;
 }
 
 export const themeManager = { initTheme, setTheme, getTheme };

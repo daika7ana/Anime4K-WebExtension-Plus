@@ -5,7 +5,7 @@
  * and provides add/import/export actions.
  */
 import { getSettings, saveSettings } from '@utils/settings';
-import { normalizeRulePattern, validateRulePattern, removeWhitelistRules, updateWhitelistRule, addWhitelistRule } from '@utils/whitelist';
+import { normalizeRulePattern, validateRulePattern, removeWhitelistRules, updateWhitelistRule, addWhitelistRule, notifyWhitelistUpdated } from '@utils/whitelist';
 import type { WhitelistRule } from '@/types';
 import { downloadJSON, openFile } from './import-export';
 import { t } from '@utils/i18n';
@@ -92,6 +92,10 @@ export function initWhitelistPanel(
     const enabled = (e.target as HTMLInputElement).checked;
     ctx.getState().whitelistEnabled = enabled;
     await saveSettings({ whitelistEnabled: enabled });
+    // SETTINGS_UPDATED only re-applies existing enhancers; the whitelist relay
+    // makes content re-run the full evaluation (incl. tearing down a page that
+    // just became excluded).
+    notifyWhitelistUpdated();
     ctx.notifyUpdate();
   });
 
@@ -162,6 +166,7 @@ export function initWhitelistPanel(
 
       ctx.getState().whitelist = whitelist;
       await saveSettings({ whitelist });
+      notifyWhitelistUpdated();
       render();
       showToast(t('importSuccess', 'Import successful'), 'success');
     } catch (error) {

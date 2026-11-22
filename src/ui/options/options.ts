@@ -147,7 +147,7 @@ function main() {
 
   // --- Main Initialization ---
   document.addEventListener('DOMContentLoaded', async () => {
-    themeManager.initTheme();
+    await themeManager.initTheme();
     setupInternationalization();
 
     // Initialize sidebar

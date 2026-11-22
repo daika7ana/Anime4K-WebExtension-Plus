@@ -4,11 +4,12 @@
  * Runs a GPU benchmark across all tiers and lets the user apply
  * the recommended tier, or manually switch tiers via the selector.
  */
-import { runGPUBenchmark } from '@core/gpu/gpu-benchmark';
+import { runGPUBenchmark, isBenchmarkResultComplete } from '@core/gpu/gpu-benchmark';
 import { getLocalSettings, saveLocalSettings } from '@utils/settings';
 import type { PerformanceTier } from '@/types';
 import { t, TIER_DISPLAY } from '@utils/i18n';
 import { showToast } from '../common/toast';
+import { renderBenchmarkProgress } from '../benchmark-progress';
 
 import type { AppContext } from './modes-panel';
 
@@ -42,18 +43,16 @@ export function initBenchmarkPanel(
     try {
       // Measure the chain the user actually runs.
       const { restorePolicy } = await getLocalSettings();
-      const result = await runGPUBenchmark((progress) => {
-        if (progressFill) progressFill.style.width = `${progress.progress * 100}%`;
-        if (progressText) {
-          if (progress.completed) {
-            progressText.textContent = t('testComplete', 'Test complete!');
-          } else {
-            const tierKey = `tier${progress.tier.charAt(0).toUpperCase()}${progress.tier.slice(1)}` as const;
-            const tierName = t(tierKey, progress.tier);
-            progressText.textContent = t('testingTier', `Testing ${tierName}...`, [tierName]);
-          }
-        }
-      }, { restorePolicy });
+      const result = await runGPUBenchmark(
+        (progress) => renderBenchmarkProgress(progress, progressFill, progressText),
+        { restorePolicy },
+      );
+
+      // A partial run leaves unmeasured tiers at Infinity; it would fail
+      // validation on read, so treat it like a failed run (existing toast path).
+      if (!isBenchmarkResultComplete(result)) {
+        throw new Error('Benchmark did not complete all tiers');
+      }
 
       // Ask user whether to apply the recommended tier
       const recommended = TIER_DISPLAY[result.tier];

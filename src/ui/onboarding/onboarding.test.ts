@@ -15,6 +15,12 @@ const mockApplyI18n = vi.fn();
 vi.mock('@utils/i18n', () => ({
   t: vi.fn((key: string) => key),
   applyI18n: mockApplyI18n,
+  TIER_DISPLAY: {
+    performance: { icon: '', name: 'Performance' },
+    balanced: { icon: '', name: 'Balanced' },
+    quality: { icon: '', name: 'Quality' },
+    ultra: { icon: '', name: 'Ultra' },
+  },
 }));
 
 // Mock settings
@@ -30,8 +36,13 @@ vi.mock('@utils/messaging', () => ({
 }));
 
 // Mock GPU benchmark
-vi.mock('@core/gpu/gpu-benchmark', () => ({
+const benchmarkMocks = vi.hoisted(() => ({
   runGPUBenchmark: vi.fn(),
+  isBenchmarkResultComplete: vi.fn(),
+}));
+vi.mock('@core/gpu/gpu-benchmark', () => ({
+  runGPUBenchmark: benchmarkMocks.runGPUBenchmark,
+  isBenchmarkResultComplete: benchmarkMocks.isBenchmarkResultComplete,
 }));
 
 function setupDOM(withElements = true): void {
@@ -48,6 +59,8 @@ function setupDOM(withElements = true): void {
       <div class="step-content active" id="step-1">
         <button id="start-test">Start Test</button>
         <button id="skip-test">Skip</button>
+        <div id="test-status"></div>
+        <div id="progress-container"><div id="progress-fill"></div><div id="progress-text"></div></div>
       </div>
       <div class="step-content" id="step-2">
         <button id="confirm-tier">Continue</button>
@@ -71,6 +84,7 @@ describe('WebGPU fallback onboarding', () => {
   beforeEach(() => {
     // Reset mocks
     vi.clearAllMocks();
+    benchmarkMocks.isBenchmarkResultComplete.mockReturnValue(true);
     // Save original navigator.gpu state
     originalGpu = (navigator as any).gpu;
   });
@@ -153,5 +167,36 @@ describe('WebGPU fallback onboarding', () => {
 
     // Theme should have been initialized
     expect(mockInitTheme).toHaveBeenCalled();
+  });
+
+  it('falls back to the default tier and does not save an incomplete benchmark result', async () => {
+    Object.defineProperty(navigator, 'gpu', {
+      value: { requestAdapter: vi.fn() },
+      configurable: true,
+      writable: true,
+    });
+    benchmarkMocks.runGPUBenchmark.mockResolvedValue({
+      tier: 'balanced',
+      scores: { performance: 10, balanced: 20, quality: 30, ultra: Infinity },
+      maxScores: { performance: 11, balanced: 21, quality: 31, ultra: Infinity },
+      timestamp: 0,
+      adapterInfo: '{}',
+    });
+    benchmarkMocks.isBenchmarkResultComplete.mockReturnValue(false);
+
+    setupDOM();
+    await import('./onboarding.js');
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+
+    (document.getElementById('start-test') as HTMLButtonElement).click();
+
+    await vi.waitFor(() =>
+      expect(document.getElementById('progress-text')!.textContent).toBe('testFailedDefault'),
+    );
+    // Failure path persists only the fallback tier, never the benchmark result.
+    expect(mockSaveLocalSettings).toHaveBeenCalledWith({ performanceTier: 'balanced' });
+    expect(mockSaveLocalSettings).not.toHaveBeenCalledWith(
+      expect.objectContaining({ gpuBenchmarkResult: expect.anything() }),
+    );
   });
 });

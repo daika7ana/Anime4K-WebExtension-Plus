@@ -6,9 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Anime4KWebExtSettings } from '@/types';
 
-const { saveSettingsMock, showToastMock } = vi.hoisted(() => ({
+const { saveSettingsMock, showToastMock, notifyWhitelistUpdatedMock } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async () => {}),
   showToastMock: vi.fn(),
+  notifyWhitelistUpdatedMock: vi.fn(),
 }));
 
 vi.mock('@utils/settings', () => ({
@@ -16,6 +17,10 @@ vi.mock('@utils/settings', () => ({
   saveSettings: saveSettingsMock,
 }));
 vi.mock('../common/toast', () => ({ showToast: showToastMock }));
+vi.mock('@utils/whitelist', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@utils/whitelist')>();
+  return { ...actual, notifyWhitelistUpdated: notifyWhitelistUpdatedMock };
+});
 
 import { initWhitelistPanel } from './whitelist-panel';
 
@@ -28,8 +33,9 @@ function makeState(): Anime4KWebExtSettings {
   } as Anime4KWebExtSettings;
 }
 
-function setup(state: Anime4KWebExtSettings): HTMLButtonElement {
+function setup(state: Anime4KWebExtSettings): { importBtn: HTMLButtonElement; toggle: HTMLInputElement } {
   const importBtn = document.createElement('button');
+  const toggle = document.createElement('input');
   const panel = initWhitelistPanel(
     { getState: () => state, getTier: () => 'balanced', setTier: vi.fn(), notifyUpdate: vi.fn() },
     document.createElement('div'),
@@ -38,10 +44,10 @@ function setup(state: Anime4KWebExtSettings): HTMLButtonElement {
     importBtn,
     document.createElement('input'),
     document.createElement('input'),
-    document.createElement('input'),
+    toggle,
   );
   panel.render();
-  return importBtn;
+  return { importBtn, toggle };
 }
 
 let fileInput: HTMLInputElement | null = null;
@@ -74,15 +80,30 @@ describe('whitelist panel import', () => {
     fileInput = null;
     saveSettingsMock.mockClear();
     showToastMock.mockClear();
+    notifyWhitelistUpdatedMock.mockClear();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
+  it('notifies tabs when the whitelist-mode toggle changes', async () => {
+    const state = makeState();
+    const { toggle } = setup(state);
+    toggle.checked = false;
+
+    toggle.dispatchEvent(new Event('change'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(saveSettingsMock).toHaveBeenCalledWith({ whitelistEnabled: false });
+    expect(notifyWhitelistUpdatedMock).toHaveBeenCalledTimes(1);
+    expect(state.whitelistEnabled).toBe(false);
+  });
+
   it('merges a valid file into the existing whitelist (existing-first, no duplicates)', async () => {
     const state = makeState();
-    const importBtn = setup(state);
+    const { importBtn } = setup(state);
 
     await importFile(importBtn, [
       { pattern: 'a.com/*', enabled: true },
@@ -102,7 +123,7 @@ describe('whitelist panel import', () => {
 
   it('rejects the whole file when any pattern is invalid', async () => {
     const state = makeState();
-    const importBtn = setup(state);
+    const { importBtn } = setup(state);
 
     // Internal whitespace survives normalisation (only the scheme and the
     // query/fragment are stripped), so this stays a genuine rejection.
