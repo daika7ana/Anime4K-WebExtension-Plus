@@ -120,7 +120,7 @@ onMessage((message, _sender, sendResponse) => {
           const enhancer = getEnhancer(video);
           if (enhancer) {
             // Fire-and-forget: don't block the message channel
-            enhancer.toggleEnhancement();
+            enhancer.toggleEnhancement(true);
           }
         }
       }

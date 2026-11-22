@@ -15,7 +15,11 @@ vi.mock('./video-enhancer', () => ({
         getCurrentModeId: vi.fn().mockReturnValue('builtin-mode-a'),
         updateSettings: vi.fn().mockResolvedValue(undefined),
         reapply: vi.fn().mockResolvedValue(undefined),
-        toggleEnhancement: vi.fn().mockResolvedValue(undefined),
+        // Mirrors the real enhancer: explicit user toggles clear the
+        // manager-registered auto-enabled marker before toggling.
+        toggleEnhancement: vi.fn(async function (this: any, explicit = false) {
+          if (explicit) this.onUserToggle?.();
+        }),
       };
       mockEnhancers.push(enhancer);
       mockCreate(...args);
@@ -472,6 +476,30 @@ describe('video-manager', () => {
 
     it('returns 0 when no auto-enabled video is active', () => {
       expect(disableAllAutoEnabled()).toBe(0);
+    });
+
+    it('leaves a manually re-enabled enhancer alone', async () => {
+      vi.mocked(getSettings).mockResolvedValue(AUTO_ENABLE_SETTINGS as any);
+
+      const video = document.createElement('video');
+      document.body.appendChild(video);
+      stubVideoRect(video);
+
+      processVideoElement(video, 'auto');
+      await vi.advanceTimersByTimeAsync(DEFAULT_AUTO_ENABLE_SETTLE_MS);
+
+      const enhancer = EnhancerMap.getEnhancer(video)!;
+      video.setAttribute('data-anime4k-applied', 'true');
+
+      // User toggles off, then back on (overlay button / hotkey / popup path).
+      await enhancer.toggleEnhancement(true);
+      video.removeAttribute('data-anime4k-applied');
+      await enhancer.toggleEnhancement(true);
+      video.setAttribute('data-anime4k-applied', 'true');
+
+      vi.mocked(enhancer.toggleEnhancement).mockClear();
+      expect(disableAllAutoEnabled()).toBe(0);
+      expect(enhancer.toggleEnhancement).not.toHaveBeenCalled();
     });
   });
 

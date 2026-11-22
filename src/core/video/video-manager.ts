@@ -111,6 +111,10 @@ export function processVideoElement(videoEl: HTMLVideoElement, source: string): 
   console.log('[Anime4KWebExt] Creating new enhancer for video:', videoEl);
   try {
     const enhancer = VideoEnhancer.create(videoEl);
+    // Any explicit user toggle (button, hotkey, popup) makes this enhancer
+    // user-controlled, so the page-level "disable all auto" switch must leave
+    // it alone from then on.
+    enhancer.onUserToggle = () => autoEnabledEnhancers.delete(enhancer);
     // Register in the Map immediately to establish a "lock"
     associateEnhancer(videoEl, enhancer);
     console.log('[Anime4KWebExt] Associated new enhancer to video:', videoEl);

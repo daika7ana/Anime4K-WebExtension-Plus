@@ -178,6 +178,7 @@ describe('content.ts', () => {
 
       expect(mockDisableAllAutoEnabled).toHaveBeenCalled();
       expect(mockToggleEnhancement).toHaveBeenCalledTimes(1);
+      expect(mockToggleEnhancement).toHaveBeenCalledWith(true);
     });
 
     it('TOGGLE_ENHANCEMENT disables all auto-enabled videos before the primary fallback', async () => {

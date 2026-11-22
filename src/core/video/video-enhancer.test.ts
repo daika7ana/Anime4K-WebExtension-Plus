@@ -202,6 +202,20 @@ describe('VideoEnhancer', () => {
       enhancer.destroy();
     });
 
+    it('calls onUserToggle only for user-initiated (explicit) toggles', async () => {
+      const enhancer = VideoEnhancer.create(video);
+      const onUserToggle = vi.fn();
+      enhancer.onUserToggle = onUserToggle;
+
+      await enhancer.toggleEnhancement(true);
+      expect(onUserToggle).toHaveBeenCalledTimes(1);
+
+      await enhancer.toggleEnhancement();
+      expect(onUserToggle).toHaveBeenCalledTimes(1);
+
+      enhancer.destroy();
+    });
+
     it('times out waiting for loadedmetadata and surfaces an error instead of hanging', async () => {
       vi.useFakeTimers();
       try {
@@ -563,6 +577,30 @@ describe('VideoEnhancer', () => {
 
       const createCall = (Renderer.create as ReturnType<typeof vi.fn>).mock.calls[0][0];
       expect(createCall.targetDimensions).toEqual({ width: 1920, height: 1080 });
+
+      enhancer.destroy();
+    });
+
+    it('fits a fixed resolution to a portrait source aspect ratio', async () => {
+      Object.defineProperty(video, 'videoWidth', { value: 1080, configurable: true });
+      Object.defineProperty(video, 'videoHeight', { value: 1920, configurable: true });
+
+      (getSettings as ReturnType<typeof vi.fn>).mockResolvedValue({
+        selectedModeId: 'builtin-mode-a',
+        enhancementModes: [
+          { id: 'builtin-mode-a', baseMode: 'A', name: 'Mode A', isBuiltIn: true },
+        ],
+        targetResolutionSetting: '4k',
+        performanceTier: 'balanced',
+        enableCrossOriginFix: false,
+      });
+
+      const enhancer = VideoEnhancer.create(video);
+      await enhancer.toggleEnhancement();
+
+      const createCall = (Renderer.create as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      // 3840x2160 fitted to 9:16, height-constrained and rounded to even.
+      expect(createCall.targetDimensions).toEqual({ width: 1214, height: 2160 });
 
       enhancer.destroy();
     });

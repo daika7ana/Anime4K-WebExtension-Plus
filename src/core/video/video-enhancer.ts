@@ -24,6 +24,35 @@ const FIXED_RESOLUTIONS: Record<string, Dimensions> = {
   '4k': { width: 3840, height: 2160 },
 };
 
+/**
+ * Fits a fixed-resolution box to the source aspect ratio, keeping the box as
+ * the bounding limit so a portrait source is never stretched into a 16:9
+ * canvas. Rounding mirrors `calculateDisplayDimensions` for texture alignment.
+ */
+function fitIntoBox(box: Dimensions, srcAspect: number): Dimensions {
+  if (!Number.isFinite(srcAspect) || srcAspect <= 0) return box;
+
+  let width: number;
+  let height: number;
+  if (box.width / box.height > srcAspect) {
+    // Box is wider than the source: height is the constraint.
+    height = box.height;
+    width = box.height * srcAspect;
+  } else {
+    // Box is taller than the source: width is the constraint.
+    width = box.width;
+    height = box.width / srcAspect;
+  }
+
+  // Round down to an even integer, flooring at 2.
+  width = Math.round(width);
+  height = Math.round(height);
+  return {
+    width: Math.max(2, width - (width % 2)),
+    height: Math.max(2, height - (height % 2)),
+  };
+}
+
 /** Hard cap to keep render textures from growing large enough to OOM. */
 const MAX_WIDTH = 7680;
 const MAX_HEIGHT = 4320;
@@ -97,7 +126,7 @@ export class VideoEnhancer {
   private initUI(): void {
     this.button.onclick = (e) => {
       e.stopPropagation();
-      this.toggleEnhancement();
+      this.toggleEnhancement(true);
     };
   }
 
@@ -155,10 +184,19 @@ export class VideoEnhancer {
   }
 
   /**
-   * Toggles the video enhancement on/off
+   * Invoked when the toggle is user-initiated (overlay button, hotkey or
+   * popup), so the manager can drop this enhancer from its auto-enabled set.
    */
-  async toggleEnhancement(): Promise<void> {
+  public onUserToggle: (() => void) | null = null;
+
+  /**
+   * Toggles the video enhancement on/off
+   * @param explicit - True for user-initiated toggles, false for internal ones
+   *   (auto-enable, page-level disable, settings reapply).
+   */
+  async toggleEnhancement(explicit = false): Promise<void> {
     if (this.destroyed) return;
+    if (explicit) this.onUserToggle?.();
 
     if (this.renderer) {
       console.log('[Anime4KWebExt] Disabling video enhancement.');
@@ -520,7 +558,7 @@ export class VideoEnhancer {
       width = videoWidth * RESOLUTION_MULTIPLIERS[resolutionSetting];
       height = videoHeight * RESOLUTION_MULTIPLIERS[resolutionSetting];
     } else if (FIXED_RESOLUTIONS[resolutionSetting]) {
-      return FIXED_RESOLUTIONS[resolutionSetting];
+      return fitIntoBox(FIXED_RESOLUTIONS[resolutionSetting], videoWidth / videoHeight);
     } else {
       // 'native' is the intentional source-size case; anything else is drift
       // between RESOLUTION_SETTINGS and the maps above. `console.error` survives
