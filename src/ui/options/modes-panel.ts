@@ -4,7 +4,8 @@
  * Renders built-in and custom mode cards with drag-and-drop reordering,
  * expand/collapse, effect chain editing, cloning, and import/export.
  */
-import { getEffectsForMode, getLocalSettings, saveSettings, synchronizeEffectsForCustomModes } from '@utils/settings';
+import { getEffectsForMode, saveSettings, synchronizeEffectsForCustomModes } from '@utils/settings';
+import { DEFAULT_RESTORE_POLICY } from '@/constants';
 import { resolveEffectReference } from '@utils/effect-registry';
 import { AVAILABLE_EFFECTS } from '@utils/effects-map';
 import type { EnhancementMode, EnhancementEffect, CustomMode, PerformanceTier, RestorePolicy } from '@/types';
@@ -22,6 +23,8 @@ export interface AppContext {
   getState(): import('@/types').Anime4KWebExtSettings;
   getTier(): PerformanceTier;
   setTier(tier: PerformanceTier): void;
+  getRestorePolicy?: () => RestorePolicy;
+  setRestorePolicy?: (policy: RestorePolicy) => void;
   notifyUpdate(modifiedModeId?: string): void;
   /**
    * Set by {@link initModesPanel}. Other panels (notably the General panel's
@@ -64,17 +67,6 @@ export function initModesPanel(
   importModesBtn: HTMLButtonElement,
 ): { render(): void } {
 
-  // -----------------------------------------------------------------------
-  //  Restore-policy cache
-  // -----------------------------------------------------------------------
-  // The local setting is read asynchronously, but render() rebuilds every card
-  // synchronously. Cache the latest value once here and reuse it for the whole
-  // pass (never await per effect). A changed value triggers one re-render.
-  // Pre-load placeholder until refreshRestorePolicy() reads the setting; this
-  // file does not decide the user's policy.
-  let restorePolicy: RestorePolicy = 'off';
-  let policyFetchInFlight = false;
-
   /** Resolve an effect and report whether it is a restore-category effect. */
   function isRestoreEffect(effect: EnhancementEffect): boolean {
     const resolution = resolveEffectReference(effect);
@@ -84,48 +76,49 @@ export function initModesPanel(
     );
   }
 
-  function refreshRestorePolicy(): void {
-    if (policyFetchInFlight) return;
-    policyFetchInFlight = true;
-    getLocalSettings()
-      .then((local) => {
-        const next = local.restorePolicy ?? 'off';
-        if (next !== restorePolicy) {
-          restorePolicy = next;
-          render();
-        }
-      })
-      .catch(() => {
-        // Keep the last known policy value if storage is unavailable.
-      })
-      .finally(() => {
-        policyFetchInFlight = false;
-      });
-  }
-
-  // Persist custom modes; re-reads state at call time (post-render mutations make snapshots stale).
-  async function persistCustomModes(extra?: Partial<import('@/types').Anime4KWebExtSettings>): Promise<void> {
+  // Persist custom modes; re-reads state at call time and keeps state.customModes in sync.
+  async function persistCustomModes(extra?: Partial<import('@/types').Anime4KWebExtSettings>): Promise<boolean> {
     const state = ctx.getState();
+    const customModes = state.enhancementModes.filter(m => !m.isBuiltIn) as CustomMode[];
+    state.customModes = customModes;
     try {
       await saveSettings({
-        customModes: state.enhancementModes.filter(m => !m.isBuiltIn) as CustomMode[],
+        customModes,
         ...extra,
       });
+      return true;
     } catch {
       // storage.sync rejects at the 8 KB per-item quota; the edit stays in the page only.
       showToast(t('saveFailed', 'Failed to save: extension storage is full'), 'error');
+      return false;
     }
   }
+
+  let sliderSaveTimer: number | null = null;
+  let pendingSliderModeId: string | undefined;
+  const flushSliderSave = async (): Promise<void> => {
+    if (sliderSaveTimer !== null) {
+      clearTimeout(sliderSaveTimer);
+      sliderSaveTimer = null;
+      const modeId = pendingSliderModeId;
+      pendingSliderModeId = undefined;
+      if (await persistCustomModes()) {
+        ctx.notifyUpdate(modeId);
+      }
+    }
+  };
+  window.addEventListener('pagehide', () => {
+    void flushSliderSave();
+  });
 
   // -----------------------------------------------------------------------
   //  Main render function
   // -----------------------------------------------------------------------
   function render() {
     const settingsState = ctx.getState();
+    if (!settingsState) return;
     const currentTier = ctx.getTier();
-
-    // Refresh the cached policy asynchronously for this/next pass.
-    refreshRestorePolicy();
+    const restorePolicy = ctx.getRestorePolicy?.() ?? DEFAULT_RESTORE_POLICY;
 
     // 1. Preserve expanded state before re-rendering
     const expandedModeIds = new Set<string>();
@@ -186,16 +179,18 @@ export function initModesPanel(
         // Only custom modes reorder: built-ins are rebuilt first on every load.
         if (mode.isBuiltIn) return;
 
-        const fromIndex = settingsState.enhancementModes.findIndex(m => m.id === draggedModeId);
-        const toIndex = settingsState.enhancementModes.findIndex(m => m.id === mode.id);
+        const state = ctx.getState();
+        const fromIndex = state.enhancementModes.findIndex(m => m.id === draggedModeId);
+        const toIndex = state.enhancementModes.findIndex(m => m.id === mode.id);
 
         if (fromIndex > -1 && toIndex > -1) {
-          const [movedMode] = settingsState.enhancementModes.splice(fromIndex, 1);
-          settingsState.enhancementModes.splice(toIndex, 0, movedMode);
+          const [movedMode] = state.enhancementModes.splice(fromIndex, 1);
+          state.enhancementModes.splice(toIndex, 0, movedMode);
 
           render(); // Re-render from state
-          await persistCustomModes(); // Persist changes
-          ctx.notifyUpdate();
+          if (await persistCustomModes()) {
+            ctx.notifyUpdate();
+          }
         }
       });
 
@@ -233,15 +228,23 @@ export function initModesPanel(
       modeName.textContent = mode.name;
       modeName.contentEditable = String(!mode.isBuiltIn);
       modeName.title = mode.isBuiltIn ? (t('builtInModeCannotRename', 'Built-in modes cannot be renamed.')) : (t('clickToRename', 'Click to rename'));
+      modeName.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          modeName.blur();
+        }
+      });
       modeName.addEventListener('blur', async (e) => {
         if (mode.isBuiltIn) return;
         const newName = (e.target as HTMLElement).textContent?.trim() || '';
-        const targetMode = settingsState.enhancementModes.find(m => m.id === mode.id);
+        const state = ctx.getState();
+        const targetMode = state.enhancementModes.find(m => m.id === mode.id);
         if (targetMode && newName && newName !== targetMode.name) {
           targetMode.name = newName;
           mode.name = newName; // Update local object for consistency
-          await persistCustomModes();
-          ctx.notifyUpdate(mode.id);
+          if (await persistCustomModes()) {
+            ctx.notifyUpdate(mode.id);
+          }
         } else {
           (e.target as HTMLElement).textContent = mode.name;
         }
@@ -253,14 +256,16 @@ export function initModesPanel(
       deleteBtn.style.display = mode.isBuiltIn ? 'none' : 'block';
       deleteBtn.onclick = async () => {
         if (confirm(t('deleteModeConfirm', undefined, [mode.name]))) {
+          const state = ctx.getState();
           const deletedModeId = mode.id;
-          settingsState.enhancementModes = settingsState.enhancementModes.filter(m => m.id !== deletedModeId);
-          if (settingsState.selectedModeId === deletedModeId) {
-            settingsState.selectedModeId = 'builtin-mode-a'; // Fall back to default mode
+          state.enhancementModes = state.enhancementModes.filter(m => m.id !== deletedModeId);
+          if (state.selectedModeId === deletedModeId) {
+            state.selectedModeId = 'builtin-mode-a'; // Fall back to default mode
           }
           render();
-          await persistCustomModes({ selectedModeId: settingsState.selectedModeId });
-          ctx.notifyUpdate(deletedModeId);
+          if (await persistCustomModes({ selectedModeId: state.selectedModeId })) {
+            ctx.notifyUpdate(deletedModeId);
+          }
         }
       };
 
@@ -270,17 +275,19 @@ export function initModesPanel(
       cloneBtn.className = 'btn btn-outline';
       cloneBtn.style.display = mode.isBuiltIn ? 'block' : 'none';
       cloneBtn.onclick = async () => {
-        const effectsToClone = getEffectsForMode(mode, currentTier);
+        const state = ctx.getState();
+        const effectsToClone = getEffectsForMode(mode, ctx.getTier());
         const clonedMode: CustomMode = {
-          id: `custom-${Date.now()}`,
+          id: `custom-${crypto.randomUUID()}`,
           name: `${mode.name} (Copy)`,
           isBuiltIn: false,
           effects: effectsToClone.map(e => ({ ...e, params: e.params ? { ...e.params } : undefined })),
         };
-        settingsState.enhancementModes.unshift(clonedMode);
+        state.enhancementModes.unshift(clonedMode);
         render();
-        await persistCustomModes();
-        ctx.notifyUpdate(clonedMode.id);
+        if (await persistCustomModes()) {
+          ctx.notifyUpdate(clonedMode.id);
+        }
       };
 
       cardHeader.appendChild(toggleBtn);
@@ -356,8 +363,11 @@ export function initModesPanel(
           const paramsWrapper = document.createElement('div');
           paramsWrapper.className = 'effect-params-wrapper';
           renderParamSliders(effect, mode.id, paramsWrapper, async (modeId) => {
-            await persistCustomModes();
-            ctx.notifyUpdate(modeId);
+            pendingSliderModeId = modeId;
+            if (sliderSaveTimer !== null) clearTimeout(sliderSaveTimer);
+            sliderSaveTimer = window.setTimeout(() => {
+              void flushSliderSave();
+            }, 250);
           });
           effectContent.appendChild(paramsWrapper);
         }
@@ -394,14 +404,15 @@ export function initModesPanel(
             btn.setAttribute('aria-label', label);
             btn.disabled = (dir === 'up' && index === 0) || (dir === 'down' && index === mode.effects.length - 1);
             btn.onclick = async () => {
-              const targetMode = settingsState.enhancementModes.find(m => m.id === mode.id);
+              const targetMode = ctx.getState().enhancementModes.find(m => m.id === mode.id);
               if (targetMode && !targetMode.isBuiltIn) {
                 const newIndex = dir === 'up' ? index - 1 : index + 1;
                 const [movedEffect] = targetMode.effects.splice(index, 1);
                 targetMode.effects.splice(newIndex, 0, movedEffect);
                 render();
-                await persistCustomModes();
-                ctx.notifyUpdate(mode.id);
+                if (await persistCustomModes()) {
+                  ctx.notifyUpdate(mode.id);
+                }
               }
             };
             return btn;
@@ -414,12 +425,13 @@ export function initModesPanel(
           removeEffectBtn.title = removeLabel;
           removeEffectBtn.setAttribute('aria-label', removeLabel);
           removeEffectBtn.onclick = async () => {
-            const targetMode = settingsState.enhancementModes.find(m => m.id === mode.id);
+            const targetMode = ctx.getState().enhancementModes.find(m => m.id === mode.id);
             if (targetMode && !targetMode.isBuiltIn) {
               targetMode.effects.splice(index, 1);
               render();
-              await persistCustomModes();
-              ctx.notifyUpdate(mode.id);
+              if (await persistCustomModes()) {
+                ctx.notifyUpdate(mode.id);
+              }
             }
           };
 
@@ -453,7 +465,7 @@ export function initModesPanel(
         effectSelect.onchange = async (e) => {
           const selectedEffectId = (e.target as HTMLSelectElement).value;
           const effectToAdd = AVAILABLE_EFFECTS.find(ef => ef.id === selectedEffectId);
-          const targetMode = settingsState.enhancementModes.find(m => m.id === mode.id);
+          const targetMode = ctx.getState().enhancementModes.find(m => m.id === mode.id);
 
           if (targetMode && !targetMode.isBuiltIn && effectToAdd) {
             // Clone: AVAILABLE_EFFECTS is module-level shared state.
@@ -462,8 +474,9 @@ export function initModesPanel(
               params: effectToAdd.params ? { ...effectToAdd.params } : undefined,
             });
             render();
-            await persistCustomModes();
-            ctx.notifyUpdate(mode.id);
+            if (await persistCustomModes()) {
+              ctx.notifyUpdate(mode.id);
+            }
           }
           (e.target as HTMLSelectElement).value = defaultOption.value; // Reset dropdown
         };
@@ -510,14 +523,16 @@ export function initModesPanel(
   addModeBtn.addEventListener('click', async () => {
     const state = ctx.getState();
     const newMode: EnhancementMode = {
-      id: `custom-${Date.now()}`,
+      id: `custom-${crypto.randomUUID()}`,
       name: t('newCustomModeName', 'New Custom Mode'),
       isBuiltIn: false,
       effects: [],
     };
     state.enhancementModes.unshift(newMode);
     render();
-    await persistCustomModes();
+    if (await persistCustomModes()) {
+      ctx.notifyUpdate(newMode.id);
+    }
   });
 
   // -----------------------------------------------------------------------
@@ -548,7 +563,11 @@ export function initModesPanel(
 
       const state = ctx.getState();
       const syncedNewModes = synchronizeEffectsForCustomModes(result.value);
-      const allCustomModes = [...state.customModes, ...syncedNewModes];
+      const existingCustomModes = state.enhancementModes.filter(
+        (m): m is CustomMode => !m.isBuiltIn,
+      );
+      const allCustomModes = [...existingCustomModes, ...syncedNewModes];
+      await saveSettings({ customModes: allCustomModes });
       state.customModes = allCustomModes;
       state.enhancementModes = [
         ...state.enhancementModes.filter(m => m.isBuiltIn),
@@ -556,7 +575,6 @@ export function initModesPanel(
       ];
 
       render();
-      await saveSettings({ customModes: state.customModes });
       ctx.notifyUpdate();
       showToast(t('importSuccess', 'Import successful'), 'success');
     } catch (error) {

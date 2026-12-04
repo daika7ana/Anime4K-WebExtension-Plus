@@ -23,7 +23,7 @@
       <nav class="menu">
         <ul id="sidebar-menu">
           <li>
-            <a class="menu-item active" data-section="general">
+            <a class="menu-item active" data-section="general" tabindex="0" role="button">
               <svg xmlns="http://www.w3.org/2000/svg" class="menu-icon" width="20" height="20" viewBox="0 0 24 24"
                 fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12.22 2h-4.44a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.38" />
@@ -36,7 +36,7 @@
             </a>
           </li>
           <li>
-            <a class="menu-item" data-section="modes">
+            <a class="menu-item" data-section="modes" tabindex="0" role="button">
               <svg xmlns="http://www.w3.org/2000/svg" class="menu-icon" width="20" height="20" viewBox="0 0 24 24"
                 fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="4" y1="21" x2="4" y2="14"></line>
@@ -53,7 +53,7 @@
             </a>
           </li>
           <li>
-            <a class="menu-item" data-section="color-grading">
+            <a class="menu-item" data-section="color-grading" tabindex="0" role="button">
               <svg xmlns="http://www.w3.org/2000/svg" class="menu-icon" width="20" height="20" viewBox="0 0 24 24"
                 fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="4"></circle>
@@ -70,7 +70,7 @@
             </a>
           </li>
           <li>
-            <a class="menu-item" data-section="whitelist">
+            <a class="menu-item" data-section="whitelist" tabindex="0" role="button">
               <svg xmlns="http://www.w3.org/2000/svg" class="menu-icon" width="20" height="20" viewBox="0 0 24 24"
                 fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
@@ -80,7 +80,7 @@
             </a>
           </li>
           <li>
-            <a class="menu-item" data-section="about">
+            <a class="menu-item" data-section="about" tabindex="0" role="button">
               <svg xmlns="http://www.w3.org/2000/svg" class="menu-icon" width="20" height="20" viewBox="0 0 24 24"
                 fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10"></circle>
@@ -305,7 +305,7 @@
           </div>
           <div class="setting-item">
             <div class="setting-label">
-              <label data-i18n="enableColorGrading">Enable Color Grading</label>
+              <label for="color-grading-toggle" data-i18n="enableColorGrading">Enable Color Grading</label>
               <p class="setting-description" data-i18n="enableColorGradingDesc">When enabled, color grading is applied as the final step after all enhancement effects.</p>
             </div>
             <div class="setting-control">

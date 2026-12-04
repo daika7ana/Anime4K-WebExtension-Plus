@@ -33,6 +33,9 @@ export function openFile(): Promise<string> {
         reject(new Error('No file selected'));
       }
     };
+    input.oncancel = () => {
+      reject(new Error('No file selected'));
+    };
     input.click();
   });
 }

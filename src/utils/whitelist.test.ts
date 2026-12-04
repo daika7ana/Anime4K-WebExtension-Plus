@@ -168,6 +168,33 @@ describe('isUrlWhitelisted', () => {
     const rules = makeRules('example.com/path%20(test)/*');
     expect(isUrlWhitelisted('https://example.com/path%20(test)/foo', rules)).toBe(true);
   });
+
+  it('matches host with port when pattern includes port', () => {
+    const rules = makeRules('localhost:8096/web/*');
+    expect(isUrlWhitelisted('http://localhost:8096/web/index.html', rules)).toBe(true);
+    expect(isUrlWhitelisted('http://localhost:3000/web/index.html', rules)).toBe(false);
+  });
+
+  it('matches bare hostname patterns against root URLs', () => {
+    const rules = makeRules('example.com');
+    expect(isUrlWhitelisted('https://example.com', rules)).toBe(true);
+    expect(isUrlWhitelisted('https://example.com/', rules)).toBe(true);
+    expect(isUrlWhitelisted('https://example.com/sub', rules)).toBe(false);
+  });
+
+  it('does not allow subdomain wildcard to cross path slashes', () => {
+    const rules = makeRules('*.example.com/*');
+    expect(isUrlWhitelisted('https://sub.example.com/watch', rules)).toBe(true);
+    expect(isUrlWhitelisted('https://evil.com/foo.example.com/bar', rules)).toBe(false);
+  });
+
+  it('handles pathological multi-wildcard patterns in linear time without ReDoS', () => {
+    const evilPattern = `example.com/${'*a'.repeat(25)}*b`;
+    const evilUrl = `https://example.com/${'a'.repeat(40)}c`;
+    const start = performance.now();
+    expect(isUrlWhitelisted(evilUrl, makeRules(evilPattern))).toBe(false);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
 });
 
 describe('getMatchingWhitelistRules', () => {

@@ -99,24 +99,14 @@ export function resolveEffectReference(effect: EnhancementEffect): EffectResolut
   if (byId) return resolved(byId, effect);
 
   // 2. Explicit backendId + key pair (key defaults to className).
-  if (effect.backendId) {
+  if (typeof effect.backendId === 'string' && effect.backendId.length > 0) {
     const byPair = DESCRIPTORS_BY_BACKEND_KEY.get(
       `${effect.backendId}:${effect.key ?? effect.className}`,
     );
     if (byPair) return resolved(byPair, effect);
-  }
 
-  // 3. Legacy className → Anime4K key, then the core key. Both lookups go
-  // through a `Map`, so an untrusted className such as `'__proto__'` or
-  // `'constructor'` cannot reach `Object.prototype`.
-  const byAnime4k = DESCRIPTORS_BY_BACKEND_KEY.get(`${ANIME4K_BACKEND_ID}:${effect.className}`);
-  if (byAnime4k) return resolved(byAnime4k, effect);
-
-  const byCore = DESCRIPTORS_BY_BACKEND_KEY.get(`${CORE_BACKEND_ID}:${effect.className}`);
-  if (byCore) return resolved(byCore, effect);
-
-  // 4. Well-formed new-style reference that resolved to nothing: preserve it.
-  if (effect.backendId) {
+    // 4. Well-formed new-style reference that resolved to nothing: preserve it
+    // without letting legacy className matching hijack another backend's effect.
     return {
       status: 'unresolved',
       reference: buildReference(
@@ -127,6 +117,15 @@ export function resolveEffectReference(effect: EnhancementEffect): EffectResolut
       ),
     };
   }
+
+  // 3. Legacy className → Anime4K key, then the core key. Both lookups go
+  // through a `Map`, so an untrusted className such as `'__proto__'` or
+  // `'constructor'` cannot reach `Object.prototype`.
+  const byAnime4k = DESCRIPTORS_BY_BACKEND_KEY.get(`${ANIME4K_BACKEND_ID}:${effect.className}`);
+  if (byAnime4k) return resolved(byAnime4k, effect);
+
+  const byCore = DESCRIPTORS_BY_BACKEND_KEY.get(`${CORE_BACKEND_ID}:${effect.className}`);
+  if (byCore) return resolved(byCore, effect);
 
   // 5. Legacy entry with unknown id and unknown className.
   return { status: 'unknown' };

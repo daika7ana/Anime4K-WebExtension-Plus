@@ -15,7 +15,7 @@ import type {
   DiagnosticsDetailMode,
   RestorePolicy,
 } from '../types';
-import { DEFAULT_RESTORE_POLICY } from '@core/gpu/effect-chain';
+import { DEFAULT_RESTORE_POLICY } from '@/constants';
 import { resolveEffectChain } from './effect-chain-templates';
 import {
   DEFAULT_COLOR_GRADING,
@@ -31,11 +31,20 @@ import {
 // ===== Settings Cache =====
 let cachedSettings: Anime4KWebExtSettings | null = null;
 let cacheTimestamp = 0;
+let cacheVersion = 0;
+let inflightSettingsRead: Promise<Anime4KWebExtSettings> | null = null;
 const SETTINGS_CACHE_TTL = 2000; // 2-second TTL
+
+function invalidateCache(): void {
+  cachedSettings = null;
+  cacheTimestamp = 0;
+  cacheVersion++;
+  inflightSettingsRead = null;
+}
 
 // Automatically invalidate cache when storage changes
 chrome.storage.onChanged.addListener(() => {
-  cachedSettings = null;
+  invalidateCache();
 });
 
 // ===== Built-in Mode Definitions =====
@@ -268,10 +277,14 @@ export function normalizeLocalSettings(data: Record<string, unknown>): LocalSett
  * Get synced settings (storage.sync)
  */
 async function getSyncedSettings(): Promise<SyncedSettings> {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     // Read every key: the normalizer ignores unknown ones, so a setting added
     // to the defaults can never be silently omitted here.
     chrome.storage.sync.get(null, (data) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message || 'Failed to read synced settings'));
+        return;
+      }
       resolve(normalizeSyncedSettings(data));
     });
   });
@@ -281,10 +294,14 @@ async function getSyncedSettings(): Promise<SyncedSettings> {
  * Get local settings (storage.local)
  */
 export async function getLocalSettings(): Promise<LocalSettings> {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     // Read every key: unknown keys are ignored by the normalizer, and the
     // legacy `preserveDetail` key must still reach normalizeLocalSettings.
     chrome.storage.local.get(null, (data) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message || 'Failed to read local settings'));
+        return;
+      }
       resolve(normalizeLocalSettings(data));
     });
   });
@@ -315,6 +332,7 @@ function cloneSettings(settings: Anime4KWebExtSettings): Anime4KWebExtSettings {
   return {
     ...settings,
     whitelist: settings.whitelist.map(rule => ({ ...rule })),
+    colorGrading: { ...settings.colorGrading },
     customModes,
     enhancementModes: [
       ...settings.enhancementModes.filter(m => m.isBuiltIn).map(m => ({ ...m })),
@@ -334,30 +352,50 @@ export async function getSettings(): Promise<Anime4KWebExtSettings> {
     return cloneSettings(cachedSettings);
   }
 
-  const [synced, local] = await Promise.all([
-    getSyncedSettings(),
-    getLocalSettings(),
-  ]);
+  if (inflightSettingsRead) {
+    const result = await inflightSettingsRead;
+    return cloneSettings(result);
+  }
 
-  // Sync effects for custom modes
-  const syncedCustomModes = synchronizeEffectsForCustomModes(synced.customModes);
+  const readVersion = cacheVersion;
+  const readPromise = (async (): Promise<Anime4KWebExtSettings> => {
+    const [synced, local] = await Promise.all([
+      getSyncedSettings(),
+      getLocalSettings(),
+    ]);
 
-  // Merge built-in modes and custom modes
-  const enhancementModes: EnhancementMode[] = [
-    ...BUILTIN_MODES,
-    ...syncedCustomModes,
-  ];
+    // normalizeSyncedSettings already ran sanitizeCustomModes -> toCanonicalEffect
+    const syncedCustomModes = synced.customModes;
 
-  const result: Anime4KWebExtSettings = {
-    ...synced,
-    customModes: syncedCustomModes,
-    performanceTier: local.performanceTier,
-    enhancementModes,
-  };
+    // Merge built-in modes and custom modes
+    const enhancementModes: EnhancementMode[] = [
+      ...BUILTIN_MODES,
+      ...syncedCustomModes,
+    ];
 
-  cachedSettings = result;
-  cacheTimestamp = Date.now();
-  return cloneSettings(result);
+    const result: Anime4KWebExtSettings = {
+      ...synced,
+      customModes: syncedCustomModes,
+      performanceTier: local.performanceTier,
+      enhancementModes,
+    };
+
+    if (cacheVersion === readVersion) {
+      cachedSettings = result;
+      cacheTimestamp = Date.now();
+    }
+    return result;
+  })();
+
+  inflightSettingsRead = readPromise;
+  try {
+    const result = await readPromise;
+    return cloneSettings(result);
+  } finally {
+    if (inflightSettingsRead === readPromise) {
+      inflightSettingsRead = null;
+    }
+  }
 }
 
 /**
@@ -367,7 +405,7 @@ async function saveSyncedSettings(settings: Partial<SyncedSettings>): Promise<vo
   return new Promise((resolve, reject) => {
     chrome.storage.sync.set(settings, () => {
       if (chrome.runtime.lastError) {
-        reject(chrome.runtime.lastError);
+        reject(new Error(chrome.runtime.lastError.message || 'Failed to save synced settings'));
       } else {
         resolve();
       }
@@ -379,15 +417,19 @@ async function saveSyncedSettings(settings: Partial<SyncedSettings>): Promise<vo
  * Save local settings
  */
 export async function saveLocalSettings(settings: Partial<LocalSettings>): Promise<void> {
-  return new Promise((resolve, reject) => {
-    chrome.storage.local.set(settings, () => {
-      if (chrome.runtime.lastError) {
-        reject(chrome.runtime.lastError);
-      } else {
-        resolve();
-      }
+  try {
+    await new Promise<void>((resolve, reject) => {
+      chrome.storage.local.set(settings, () => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message || 'Failed to save local settings'));
+        } else {
+          resolve();
+        }
+      });
     });
-  });
+  } finally {
+    invalidateCache();
+  }
 }
 
 /**
@@ -427,11 +469,13 @@ export async function saveSettings(settings: Partial<Anime4KWebExtSettings>): Pr
     promises.push(saveLocalSettings(localSettings as Partial<LocalSettings>));
   }
 
-  await Promise.all(promises);
-
-  // Callers may read straight after saving: never serve the pre-write snapshot
-  // while waiting for the storage.onChanged round trip.
-  cachedSettings = null;
+  try {
+    await Promise.all(promises);
+  } finally {
+    // Callers may read straight after saving: never serve the pre-write snapshot
+    // while waiting for the storage.onChanged round trip, even on partial failure.
+    invalidateCache();
+  }
 }
 
 /**

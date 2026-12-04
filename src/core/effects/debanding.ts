@@ -40,8 +40,10 @@ export class Debanding {
     bandThreshold?: number;
   }) {
     this.device = descriptor.device;
-    this.strength = descriptor.strength ?? 0.5;
-    this.bandThreshold = descriptor.bandThreshold ?? 0.08;
+    const rawStrength = descriptor.strength ?? 0.5;
+    const rawBandThreshold = descriptor.bandThreshold ?? 0.08;
+    this.strength = Number.isFinite(rawStrength) ? Math.max(0, Math.min(1, rawStrength)) : 0.5;
+    this.bandThreshold = Number.isFinite(rawBandThreshold) ? Math.max(0, Math.min(1, rawBandThreshold)) : 0.08;
 
     const inputSize = {
       width: descriptor.inputTexture.width,
@@ -62,17 +64,9 @@ export class Debanding {
     });
     this.writeParams();
 
-    // Create shader module (shared/cached per device — immutable)
+    // Create shader module and compute pipeline (shared/cached per device)
     const shaderModule = gpuResourceCache.getShaderModule(this.device, DEBANDING_SHADER, 'debanding');
-
-    // Create compute pipeline
-    this.pipeline = this.device.createComputePipeline({
-      layout: 'auto',
-      compute: {
-        module: shaderModule,
-        entryPoint: 'main',
-      },
-    });
+    this.pipeline = gpuResourceCache.getComputePipeline(this.device, shaderModule, 'debanding');
 
     // Create bind group
     this.bindGroup = this.device.createBindGroup({
@@ -123,7 +117,7 @@ export class Debanding {
   }
 
   /** Clean up GPU resources */
-  destroy(): void {
+  dispose(): void {
     this.outputTexture.destroy();
     this.paramsBuffer.destroy();
   }

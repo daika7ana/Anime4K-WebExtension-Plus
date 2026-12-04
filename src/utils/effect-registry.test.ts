@@ -226,4 +226,18 @@ describe('catalog helpers', () => {
     expect(typeof descriptor.id).toBe('string');
     expect(typeof descriptor.backendId).toBe('string');
   });
+
+  it('preserves explicit unknown-backend effects as unresolved instead of hijacking by className', () => {
+    const res = resolveEffectReference({
+      id: 'other/CAS',
+      name: 'Other CAS',
+      className: 'CAS',
+      backendId: 'other-backend',
+      key: 'CAS',
+    });
+    expect(res.status).toBe('unresolved');
+    if (res.status === 'unresolved') {
+      expect(res.reference.backendId).toBe('other-backend');
+    }
+  });
 });

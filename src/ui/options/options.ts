@@ -2,11 +2,13 @@ import './options.css';
 import '../common-vars.css';
 import '../common/toast.css';
 import { getSettings, getLocalSettings } from '@utils/settings';
-import type { Anime4KWebExtSettings, PerformanceTier } from '@/types';
+import { DEFAULT_RESTORE_POLICY } from '@/constants';
+import type { Anime4KWebExtSettings, PerformanceTier, RestorePolicy } from '@/types';
 import { themeManager } from '../theme-manager';
 import { Sidebar } from './Sidebar';
 import { sendMessage, onMessage } from '@utils/messaging';
-import { applyI18n, TIER_DISPLAY } from '@utils/i18n';
+import { applyI18n, t, TIER_DISPLAY } from '@utils/i18n';
+import { showToast } from '../common/toast';
 import { initModesPanel } from './modes-panel';
 import { initWhitelistPanel } from './whitelist-panel';
 import { initBenchmarkPanel } from './benchmark-panel';
@@ -16,6 +18,8 @@ import type { AppContext } from './modes-panel';
 // --- Global State ---
 let settingsState: Anime4KWebExtSettings;
 let currentTier: PerformanceTier = 'balanced';
+let currentRestorePolicy: RestorePolicy = DEFAULT_RESTORE_POLICY;
+let isInitialized = false;
 
 // --- UI Elements ---
 const modesContainer = document.getElementById('modes-container') as HTMLElement;
@@ -69,8 +73,12 @@ const ctx: AppContext = {
   getState: () => settingsState,
   getTier: () => currentTier,
   setTier: (tier: PerformanceTier) => { currentTier = tier; },
+  getRestorePolicy: () => currentRestorePolicy,
+  setRestorePolicy: (policy: RestorePolicy) => { currentRestorePolicy = policy; },
   notifyUpdate: (modifiedModeId?: string) => {
-    sendMessage({ type: 'SETTINGS_UPDATED', modifiedModeId });
+    sendMessage({ type: 'SETTINGS_UPDATED', modifiedModeId }).catch(() => {
+      // Background/tabs may not be listening — ignore silently
+    });
   },
 };
 
@@ -102,11 +110,7 @@ function main() {
   // onTierChanged is called when the tier changes (manual select or benchmark apply).
   // It syncs the tier-select display AND re-renders mode chains (which depend on tier).
   const onTierChanged = () => {
-    // Sync the tier-select display. Fire-and-forget to match the previous
-    // unawaited renderGeneralSettings() ordering (modes re-render runs first).
-    void getLocalSettings().then((localSettings) => {
-      if (tierSelect) tierSelect.value = localSettings.performanceTier;
-    });
+    if (tierSelect) tierSelect.value = ctx.getTier();
     modesPanel.render();
   };
   initBenchmarkPanel(ctx, runBenchmarkBtn, tierSelect, onTierChanged);
@@ -126,27 +130,38 @@ function main() {
   );
 
   // --- Cross-context message listener ---
-  onMessage(async (message) => {
-    switch (message.type) {
-      case 'WHITELIST_UPDATED':
-        // Re-fetch settings to get the latest whitelist from other parts of the extension
+  onMessage((message) => {
+    if (!isInitialized) return;
+    if (message.type === 'WHITELIST_UPDATED') {
+      void (async () => {
         settingsState = await getSettings();
         whitelistPanel.render();
-        return;
-      case 'SETTINGS_UPDATED': {
-        // Re-fetch settings and local settings to update tier and effect chain display
-        settingsState = await getSettings();
-        const localSettings = await getLocalSettings();
-        currentTier = localSettings.performanceTier;
         modesPanel.render();
+      })().catch((err) => {
+        console.error('[Options] Failed to refresh on WHITELIST_UPDATED:', err);
+      });
+    } else if (message.type === 'SETTINGS_UPDATED') {
+      void (async () => {
+        const [nextSettings, localSettings] = await Promise.all([
+          getSettings(),
+          getLocalSettings(),
+        ]);
+        settingsState = nextSettings;
+        currentTier = localSettings.performanceTier;
+        currentRestorePolicy = localSettings.restorePolicy ?? DEFAULT_RESTORE_POLICY;
+        modesPanel.render();
+        whitelistPanel.render();
+        await generalPanel.render();
         console.log('[Options] Settings updated, tier:', currentTier);
-        return;
-      }
+      })().catch((err) => {
+        console.error('[Options] Failed to refresh on SETTINGS_UPDATED:', err);
+      });
     }
   });
 
   // --- Main Initialization ---
   document.addEventListener('DOMContentLoaded', async () => {
+    document.documentElement.setAttribute('lang', t('@@ui_locale', 'en').replace(/_/g, '-'));
     await themeManager.initTheme();
     setupInternationalization();
 
@@ -158,17 +173,25 @@ function main() {
       console.error('Failed to initialize sidebar:', error);
     }
 
-    // Load initial state from storage
-    settingsState = await getSettings();
+    try {
+      // Load initial state from storage once
+      const [loadedSettings, localSettings] = await Promise.all([
+        getSettings(),
+        getLocalSettings(),
+      ]);
+      settingsState = loadedSettings;
+      currentTier = localSettings.performanceTier;
+      currentRestorePolicy = localSettings.restorePolicy ?? DEFAULT_RESTORE_POLICY;
+      isInitialized = true;
 
-    // Read local settings to get current tier
-    const localSettings = await getLocalSettings();
-    currentTier = localSettings.performanceTier;
-
-    // Initial UI rendering from state
-    modesPanel.render();
-    whitelistPanel.render();
-    await generalPanel.render();
+      // Initial UI rendering from state
+      modesPanel.render();
+      whitelistPanel.render();
+      await generalPanel.render();
+    } catch (error) {
+      console.error('[Options] Failed to load initial settings:', error);
+      showToast(t('saveFailed', 'Failed to load settings'), 'error');
+    }
   });
 }
 

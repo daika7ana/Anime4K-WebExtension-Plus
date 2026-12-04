@@ -26,7 +26,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var color = textureLoad(inputTex, pos, 0).rgb;
 
   // 1. Exposure (multiplicative — 2^stops)
-  color = color * pow(2.0, exposure);
+  color = color * exp2(exposure);
 
   // 2. Brightness (additive offset)
   color = color + vec3<f32>(brightness);
@@ -48,7 +48,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // Recompute luminance after saturation adjustment so vibrance mixes toward
   // the correct target rather than the pre-saturation luminance.
   let lum2 = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
-  let sat = max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b);
+  let sat = clamp(max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b), 0.0, 1.0);
   let amount = vibrance * (1.0 - sat);
   color = mix(vec3<f32>(lum2), color, 1.0 + amount);
 

@@ -638,5 +638,8 @@
   },
   "diagnosticsDetailExpanded": {
     "message": "詳細"
+  },
+  "saveFailed": {
+    "message": "設定の保存に失敗しました。"
   }
 }

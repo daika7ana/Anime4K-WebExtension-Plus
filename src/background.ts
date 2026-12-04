@@ -109,15 +109,30 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   }
 });
 
-// Listen for tab updates
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === 'complete' && tab.url) {
+// Listen for cross-device sync or local writes changing enableCrossOriginFix
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName === 'sync' && 'enableCrossOriginFix' in changes) {
+    updateDNRuleset().catch((error) => {
+      console.error('[Background] Failed to update DNR ruleset on storage change:', error);
+    });
+  }
+});
+
+const WEB_TAB_QUERY: chrome.tabs.QueryInfo = {
+  url: ['http://*/*', 'https://*/*', 'file://*/*'],
+  discarded: false,
+};
+
+// Listen for SPA and URL navigations
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.url && /^(?:https?|file):\/\//i.test(changeInfo.url)) {
     sendTabMessage(tabId, {
       type: 'URL_UPDATED',
-      url: tab.url
+      url: changeInfo.url,
     }).catch(error => {
-      if (!error.message.includes('Receiving end does not exist')) {
-        console.error(`[Background] Error sending URL_UPDATED message: ${error.message}`);
+      const msg = error instanceof Error ? error.message : String(error ?? '');
+      if (!msg.includes('Receiving end does not exist') && !msg.includes('message port closed')) {
+        console.error(`[Background] Error sending URL_UPDATED message: ${msg}`);
       }
     });
   }
@@ -126,18 +141,23 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 // Listen for keyboard shortcut commands
 chrome.commands.onCommand.addListener(async (command) => {
   if (command === 'toggle-enhancement') {
-    // Check if hotkey is enabled in settings
-    const settings = await getSettings();
-    if (!settings.enableHotkey) return;
+    try {
+      // Check if hotkey is enabled in settings
+      const settings = await getSettings();
+      if (!settings.enableHotkey) return;
 
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const activeTab = tabs[0];
-      if (activeTab?.id) {
-        sendTabMessage(activeTab.id, { type: 'TOGGLE_ENHANCEMENT' }).catch(() => {
-          // Tab may not have a content script — ignore silently
-        });
-      }
-    });
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        if (chrome.runtime.lastError) return;
+        const activeTab = tabs[0];
+        if (activeTab?.id) {
+          sendTabMessage(activeTab.id, { type: 'TOGGLE_ENHANCEMENT' }).catch(() => {
+            // Tab may not have a content script — ignore silently
+          });
+        }
+      });
+    } catch (error) {
+      console.error('[Background] Command handler failed:', error);
+    }
   }
 });
 
@@ -145,14 +165,9 @@ chrome.commands.onCommand.addListener(async (command) => {
 onMessage((message, _sender, _sendResponse) => {
   switch (message.type) {
     case 'SETTINGS_UPDATED':
-      console.log('[Background] Settings updated, checking DNR rules...');
-      updateDNRuleset();
-
-      // Forward to all content scripts so active enhancers pick up the change.
-      // The options page sends via chrome.runtime.sendMessage (reaches background),
-      // but content scripts only listen on chrome.runtime.onMessage in their own context,
-      // so we must relay via chrome.tabs.sendMessage to each tab.
-      chrome.tabs.query({}, (tabs) => {
+      // Forward to web content scripts so active enhancers pick up the change.
+      chrome.tabs.query(WEB_TAB_QUERY, (tabs) => {
+        if (chrome.runtime.lastError) return;
         for (const tab of tabs) {
           if (tab.id) {
             sendTabMessage(tab.id, message).catch(() => {
@@ -165,7 +180,8 @@ onMessage((message, _sender, _sendResponse) => {
     case 'WHITELIST_UPDATED':
       // Content scripts cannot receive runtime messages, so relay via
       // chrome.tabs.sendMessage. URL_UPDATED makes them re-evaluate the whitelist.
-      chrome.tabs.query({}, (tabs) => {
+      chrome.tabs.query(WEB_TAB_QUERY, (tabs) => {
+        if (chrome.runtime.lastError) return;
         for (const tab of tabs) {
           if (tab.id) {
             sendTabMessage(tab.id, { type: 'URL_UPDATED', url: tab.url ?? '' }).catch(() => {

@@ -81,7 +81,7 @@ function createMockPipeline() {
       height: 1080,
       destroy: vi.fn(),
     }),
-    destroy: vi.fn(),
+    dispose: vi.fn(),
     updateParam: vi.fn(),
   };
 }
@@ -339,7 +339,7 @@ describe('Renderer', () => {
       mockBuildEffectPipelines.mockResolvedValue([mockPipeline]);
       const r = await createRenderer();
       r.destroy();
-      expect(mockPipeline.destroy).toHaveBeenCalled();
+      expect(mockPipeline.dispose).toHaveBeenCalled();
     });
 
     it('unconfigures the WebGPU context', async () => {
@@ -522,7 +522,7 @@ describe('Renderer', () => {
       for (let i = 0; i < 8; i++) await Promise.resolve();
 
       const internal = r as unknown as { isRecovering: boolean; lease: GpuDeviceLease | null };
-      expect(rebuiltPipeline.destroy).toHaveBeenCalled();
+      expect(rebuiltPipeline.dispose).toHaveBeenCalled();
       expect(replacement.release).toHaveBeenCalledTimes(1);
       expect(internal.lease).toBeNull();
       expect(internal.isRecovering).toBe(false);
@@ -628,7 +628,7 @@ describe('Renderer', () => {
       // result must be destroyed instead of dropped.
       expect(internal.rebuilding).toBe(true);
       expect(internal.pipelines).not.toContain(loserPipeline);
-      expect(loserPipeline.destroy).toHaveBeenCalledTimes(1);
+      expect(loserPipeline.dispose).toHaveBeenCalledTimes(1);
 
       // The winner settles, applies, and clears the flag.
       resolveWinner([winnerPipeline]);
@@ -636,7 +636,7 @@ describe('Renderer', () => {
 
       expect(internal.rebuilding).toBe(false);
       expect(internal.pipelines).toContain(winnerPipeline);
-      expect(winnerPipeline.destroy).not.toHaveBeenCalled();
+      expect(winnerPipeline.dispose).not.toHaveBeenCalled();
 
       r.destroy();
     });

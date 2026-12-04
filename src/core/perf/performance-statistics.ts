@@ -74,13 +74,15 @@ export function computePercentiles(
  */
 export class RollingStats {
     private readonly capacity: number;
-    private readonly buffer: number[];
+    private readonly buffer: Float64Array;
+    private readonly scratch: Float64Array;
     private next = 0;
     private size = 0;
 
     constructor(capacity: number = DEFAULT_ROLLING_CAPACITY) {
         this.capacity = Math.max(1, Math.floor(capacity));
-        this.buffer = new Array<number>(this.capacity);
+        this.buffer = new Float64Array(this.capacity);
+        this.scratch = new Float64Array(this.capacity);
     }
 
     /** Append a sample, evicting the oldest when the window is full. */
@@ -95,13 +97,21 @@ export class RollingStats {
      * numeric field equal to zero (never `NaN`/`Infinity`).
      */
     summary(): PercentileSummary {
-        if (this.size === 0) {
+        const n = this.size;
+        if (n === 0) {
             return { count: 0, p50: 0, p95: 0, p99: 0 };
         }
 
-        const samples = this.snapshot();
-        const [p50 = 0, p95 = 0, p99 = 0] = computePercentiles(samples);
-        return { count: samples.length, p50, p95, p99 };
+        const view = this.scratch.subarray(0, n);
+        view.set(this.buffer.subarray(0, n));
+        view.sort();
+
+        return {
+            count: n,
+            p50: sortedPercentile(view, 50),
+            p95: sortedPercentile(view, 95),
+            p99: sortedPercentile(view, 99),
+        };
     }
 
     /** Drop every sample, leaving the window empty and reusable. */
@@ -109,9 +119,16 @@ export class RollingStats {
         this.next = 0;
         this.size = 0;
     }
+}
 
-    /** Copy the live window (insertion order; not sorted). */
-    private snapshot(): number[] {
-        return this.buffer.slice(0, this.size);
-    }
+function sortedPercentile(sorted: Float64Array, point: number): number {
+    const n = sorted.length;
+    const rank = (point / 100) * (n - 1);
+    const lower = Math.floor(rank);
+    const upper = Math.ceil(rank);
+    if (lower === upper) return sorted[lower];
+    const frac = rank - lower;
+    const lo = sorted[lower];
+    const hi = sorted[upper];
+    return lo + (hi - lo) * frac;
 }

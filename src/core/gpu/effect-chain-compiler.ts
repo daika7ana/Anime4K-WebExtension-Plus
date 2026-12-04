@@ -105,21 +105,23 @@ export interface CompileEffectChainResult {
 }
 
 /**
- * Destroy every pipeline built during a (possibly superseded) compile attempt
- * exactly once, ignoring individual failures.
- *
- * Centralizes the superseded-build cleanup: a stale build's pipelines each own
- * an output texture, so dropping the array without destroying its members leaks
- * GPU textures. Both the chain compiler's stale returns and the renderer's
- * superseded-build result path go through this helper.
+ * Dispose a single pipeline, ignoring individual errors.
  */
-export function destroyPipelines(pipelines: readonly DestroyablePipeline[]): void {
+export function disposePipeline(pipeline: DestroyablePipeline): void {
+  try {
+    pipeline.dispose?.();
+  } catch {
+    // Ignore individual pipeline disposal errors.
+  }
+}
+
+/**
+ * Dispose every pipeline built during a (possibly superseded) compile attempt
+ * exactly once, ignoring individual failures.
+ */
+export function disposePipelines(pipelines: readonly DestroyablePipeline[]): void {
   for (const pipeline of pipelines) {
-    try {
-      pipeline.destroy?.();
-    } catch {
-      // Ignore individual pipeline destruction errors.
-    }
+    disposePipeline(pipeline);
   }
 }
 
@@ -181,7 +183,7 @@ export async function compileEffectChain(
    * guarantees every created pipeline is destroyed exactly once.
    */
   const supersededResult = (): CompileEffectChainResult => {
-    destroyPipelines(pipelines);
+    disposePipelines(pipelines);
     return {
       pipelines: [],
       labels: [],
@@ -194,8 +196,9 @@ export async function compileEffectChain(
   // order and materialized once the geometry is final after the loop.
   const deferredFactories: Array<(tail: GPUTexture) => DestroyablePipeline | null> = [];
 
-  for (let i = 0; i < effects.length; i++) {
-    // Safe-geometry suppression: later upscalers are skipped entirely (never
+  try {
+    for (let i = 0; i < effects.length; i++) {
+      // Safe-geometry suppression: later upscalers are skipped entirely (never
     // constructed). Non-upscaling effects still run normally, preserving order,
     // labels and the per-iteration yield cadence.
     if (isSuppressedIndex(geometryPreview, upscaleFactors, i)) {
@@ -369,4 +372,8 @@ export async function compileEffectChain(
     outputDimensions: { width: curWidth, height: curHeight },
     superseded: false,
   };
+  } catch (error) {
+    disposePipelines(pipelines);
+    throw error;
+  }
 }

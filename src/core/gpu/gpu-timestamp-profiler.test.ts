@@ -491,10 +491,10 @@ describe('GpuTimestampProfiler', () => {
         profiler.endFrame(encoder.asEncoder());
         profiler.afterSubmit();
 
-        // Next frame's beginFrame sees the larger requirement and grows.
+        // Next frame's beginFrame sees the full requirement (32 queries) and grows in one step.
         profiler.beginFrame(encoder.asEncoder());
         expect(device.querySets).toHaveLength(2);
-        expect(device.querySets[1].descriptor.count).toBe(30);
+        expect(device.querySets[1].descriptor.count).toBe(32);
     });
 
     // ── CPU timings ──

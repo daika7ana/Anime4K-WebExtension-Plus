@@ -14,9 +14,15 @@ vi.mock('@utils/settings', () => ({
   synchronizeEffectsForCustomModes: (modes: unknown) => modes,
 }));
 
+vi.mock('./import-export', () => ({
+  downloadJSON: vi.fn(),
+  openFile: vi.fn(),
+}));
+
 import { initModesPanel } from './modes-panel';
 import { AVAILABLE_EFFECTS } from '@utils/effects-map';
 import { saveSettings } from '@utils/settings';
+import { openFile } from './import-export';
 
 function makeState(): Anime4KWebExtSettings {
   const custom: CustomMode = { id: 'custom-1', name: 'Mine', isBuiltIn: false, effects: [] };
@@ -158,5 +164,42 @@ describe('modes panel: add effect', () => {
     // dragging one would reorder the page only until the next reload.
     expect(builtIn.draggable).toBe(false);
     expect(custom.draggable).toBe(true);
+  });
+
+  it('importing custom modes preserves modes added in the current session', async () => {
+    const state = makeState();
+    // Simulate a separate state.customModes array (as cloneSettings() produces)
+    state.customModes = [{ ...state.customModes[0], effects: [] }];
+    const addBtn = document.createElement('button');
+    const exportBtn = document.createElement('button');
+    const importBtn = document.createElement('button');
+
+    const panel = initModesPanel(
+      {
+        getState: () => state,
+        getTier: () => 'balanced',
+        setTier: () => {},
+        notifyUpdate: () => {},
+      },
+      container,
+      addBtn,
+      exportBtn,
+      importBtn,
+    );
+    panel.render();
+
+    addBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(state.enhancementModes.filter(m => !m.isBuiltIn)).toHaveLength(2);
+
+    vi.mocked(openFile).mockResolvedValueOnce(
+      JSON.stringify([{ id: 'imported-1', name: 'Imported', isBuiltIn: false, effects: [] }]),
+    );
+    importBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    const customAfterImport = state.enhancementModes.filter(m => !m.isBuiltIn);
+    expect(customAfterImport).toHaveLength(3);
+    expect(customAfterImport.some(m => m.name === 'Imported')).toBe(true);
   });
 });

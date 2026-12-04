@@ -1,4 +1,4 @@
-import type { PerformanceTier } from '@/types';
+import type { PerformanceTier, RestorePolicy } from '@/types';
 
 /**
  * Initialization attribute marker
@@ -22,6 +22,9 @@ export const PERFORMANCE_TIERS = [
 
 /** Deterministic fallback used when no tier satisfies the budget policy. */
 export const FALLBACK_PERFORMANCE_TIER: PerformanceTier = 'performance';
+
+/** Product default restore-pass policy. */
+export const DEFAULT_RESTORE_POLICY: RestorePolicy = 'gate';
 
 /** Valid target-resolution setting ids (single source of truth). */
 export const RESOLUTION_SETTINGS = [

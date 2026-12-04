@@ -8,6 +8,7 @@ import { getSettings } from '@utils/settings';
 import { onMessage } from '@utils/messaging';
 
 let isCurrentlyActive = false; // Track enhancement state for the current page
+let whitelistEvalGen = 0;
 
 // Check if the current page is on the whitelist
 async function shouldInitialize(): Promise<boolean> {
@@ -45,7 +46,9 @@ async function shouldInitialize(): Promise<boolean> {
 
 // Evaluate and apply changes based on whitelist state
 async function evaluateAndApplyWhitelistState() {
+  const gen = ++whitelistEvalGen;
   const shouldBeActive = await shouldInitialize();
+  if (gen !== whitelistEvalGen) return;
 
   if (shouldBeActive && !isCurrentlyActive) {
     // Case: needs activation (e.g. navigated from non-whitelisted to whitelisted page)
@@ -87,8 +90,8 @@ function findPrimaryVideo(): HTMLVideoElement | null {
     if (rect.bottom < 0 || rect.top > viewportHeight || rect.right < 0 || rect.left > viewportWidth) continue;
 
     // Calculate visible area
-    const visibleWidth = Math.min(rect.width, viewportWidth - Math.max(0, rect.left));
-    const visibleHeight = Math.min(rect.height, viewportHeight - Math.max(0, rect.top));
+    const visibleWidth = Math.max(0, Math.min(rect.right, viewportWidth) - Math.max(0, rect.left));
+    const visibleHeight = Math.max(0, Math.min(rect.bottom, viewportHeight) - Math.max(0, rect.top));
     const area = visibleWidth * visibleHeight;
 
     if (area > bestArea) {
@@ -104,7 +107,10 @@ function findPrimaryVideo(): HTMLVideoElement | null {
 onMessage((message, _sender, sendResponse) => {
   switch (message.type) {
     case 'SETTINGS_UPDATED':
-      handleSettingsUpdate(message.modifiedModeId, sendResponse);
+      Promise.resolve(handleSettingsUpdate(message.modifiedModeId, sendResponse)).catch((error) => {
+        console.error('[Anime4KWebExt] Error handling settings update:', error);
+        sendResponse({ status: 'ERROR', message: String(error) });
+      });
       return true; // Indicates async response
     case 'URL_UPDATED':
       console.log('[Anime4KWebExt] URL changed, re-evaluating whitelist...');

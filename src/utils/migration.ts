@@ -89,6 +89,18 @@ async function migrateV1ToV2(): Promise<void> {
     // current ids, so no remapping is required.
     const selectedModeId = syncData.selectedModeId || 'builtin-mode-a';
 
+    // Set default local settings first so _configVersion is only stamped once
+    // local migration succeeds.
+    const localData = await chrome.storage.local.get(['performanceTier']);
+    if (!localData.performanceTier) {
+        await chrome.storage.local.set({
+            performanceTier: 'balanced' as PerformanceTier,
+            gpuBenchmarkResult: null,
+            gpuAdapterInfo: null,
+            hasCompletedOnboarding: false,
+        });
+    }
+
     // Save migrated data. This step only produces a v2 config; the v2 → v3
     // backfill is applied afterwards by the migration chain.
     await chrome.storage.sync.set({
@@ -103,17 +115,6 @@ async function migrateV1ToV2(): Promise<void> {
 
     // Clean up old data
     await chrome.storage.sync.remove('enhancementModes');
-
-    // Set default local settings
-    const localData = await chrome.storage.local.get(['performanceTier']);
-    if (!localData.performanceTier) {
-        await chrome.storage.local.set({
-            performanceTier: 'balanced' as PerformanceTier,
-            gpuBenchmarkResult: null,
-            gpuAdapterInfo: null,
-            hasCompletedOnboarding: false,
-        });
-    }
 
     console.log('[Migration] v1 to v2 migration completed');
     console.log(`[Migration] Migrated ${customModes.length} custom modes`);
@@ -153,8 +154,6 @@ async function migrateV2ToV3(): Promise<void> {
         syncBackfill.colorGrading = { ...DEFAULT_COLOR_GRADING };
     }
 
-    await chrome.storage.sync.set(syncBackfill);
-
     const localData = await chrome.storage.local.get([
         'showDiagnostics',
         'diagnosticsDetail',
@@ -174,6 +173,8 @@ async function migrateV2ToV3(): Promise<void> {
         await chrome.storage.local.set(localBackfill);
     }
 
+    await chrome.storage.sync.set(syncBackfill);
+
     console.log('[Migration] v2 to v3 migration completed');
 }
 
@@ -187,11 +188,7 @@ async function migrateV2ToV3(): Promise<void> {
  * already-present `restorePolicy` is never overwritten. Only the fresh-install
  * default (`initializeDefaultConfig`) uses the new `'gate'` default.
  */
-async function migrateV3ToV4(): Promise<void> {
-    console.log('[Migration] Starting v3 to v4 migration...');
-
-    await chrome.storage.sync.set({ _configVersion: CURRENT_CONFIG_VERSION });
-
+async function migrateLocalV3ToV4(): Promise<void> {
     const localData = await chrome.storage.local.get(['preserveDetail', 'restorePolicy']);
     if (localData.restorePolicy === undefined) {
         const preserveDetail = localData.preserveDetail;
@@ -202,13 +199,23 @@ async function migrateV3ToV4(): Promise<void> {
                 : 'off';
         await chrome.storage.local.set({ restorePolicy: mappedPolicy });
     }
-    await chrome.storage.local.remove('preserveDetail');
+    if (localData.preserveDetail !== undefined) {
+        await chrome.storage.local.remove('preserveDetail');
+    }
+}
+
+async function migrateV3ToV4(): Promise<void> {
+    console.log('[Migration] Starting v3 to v4 migration...');
+
+    await migrateLocalV3ToV4();
+    await chrome.storage.sync.set({ _configVersion: CURRENT_CONFIG_VERSION });
 
     console.log('[Migration] v3 to v4 migration completed');
 }
 
 /**
  * Initialize a fresh install directly on the latest config version.
+ * Backfills missing local keys without overwriting existing local state.
  */
 async function initializeDefaultConfig(): Promise<void> {
     await chrome.storage.sync.set({
@@ -216,7 +223,17 @@ async function initializeDefaultConfig(): Promise<void> {
         _configVersion: CURRENT_CONFIG_VERSION,
     });
 
-    await chrome.storage.local.set({ ...DEFAULT_LOCAL_SETTINGS });
+    const localKeys = Object.keys(DEFAULT_LOCAL_SETTINGS);
+    const existingLocal = await chrome.storage.local.get(localKeys);
+    const localBackfill: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(DEFAULT_LOCAL_SETTINGS)) {
+        if (existingLocal[key] === undefined) {
+            localBackfill[key] = value;
+        }
+    }
+    if (Object.keys(localBackfill).length > 0) {
+        await chrome.storage.local.set(localBackfill);
+    }
 
     console.log('[Migration] Initialized new config with defaults');
 }
@@ -260,5 +277,12 @@ export async function ensureLatestConfig(): Promise<void> {
     // v3 → v4
     if (version < 4) {
         await migrateV3ToV4();
+    } else {
+        // Cross-device sync may have already bumped _configVersion to 4 before
+        // this device ran its local v3 → v4 migration.
+        const localData = await chrome.storage.local.get(['preserveDetail']);
+        if (localData.preserveDetail !== undefined) {
+            await migrateLocalV3ToV4();
+        }
     }
 }

@@ -7,6 +7,7 @@ import {
   normalizeSyncedSettings,
   normalizeLocalSettings,
   saveSettings,
+  saveLocalSettings,
   DEFAULT_SYNCED_SETTINGS,
   DEFAULT_LOCAL_SETTINGS,
   BUILTIN_MODES,
@@ -578,6 +579,8 @@ describe('getSettings cache', () => {
 
     const first = await getSettings();
     first.whitelist[0].pattern = 'mutated.example';
+    first.colorGrading.enabled = true;
+    first.colorGrading.brightness = 0.75;
     first.customModes[0].name = 'Mutated';
     first.customModes[0].effects[0].params!.sharpness = 1;
     first.customModes[0].effects.push({ id: 'x/y', name: 'x', className: 'y' });
@@ -587,9 +590,42 @@ describe('getSettings cache', () => {
 
     const second = await getSettings();
     expect(second.whitelist[0].pattern).toBe('example.com');
+    expect(second.colorGrading.enabled).toBe(false);
+    expect(second.colorGrading.brightness).toBe(0);
     expect(second.customModes[0].name).toBe('Mine');
     expect(second.customModes[0].effects).toHaveLength(1);
     expect(second.customModes[0].effects[0].params).toEqual({ sharpness: 0.5 });
+  });
+
+  it('saveLocalSettings invalidates the cached performanceTier', async () => {
+    let storedTier = 'balanced';
+    (chrome.storage.local.get as any).mockImplementation((_keys: any, cb: any) =>
+      cb?.({ performanceTier: storedTier }),
+    );
+    (chrome.storage.local.set as any).mockImplementation((items: any, cb: any) => {
+      if (items.performanceTier) storedTier = items.performanceTier;
+      cb?.();
+    });
+
+    capturedOnChanged?.();
+    expect((await getSettings()).performanceTier).toBe('balanced');
+
+    await saveLocalSettings({ performanceTier: 'ultra' });
+    expect((await getSettings()).performanceTier).toBe('ultra');
+  });
+
+  it('rejects when chrome.runtime.lastError is set on storage read', async () => {
+    capturedOnChanged?.();
+    (chrome.storage.sync.get as any).mockImplementation((_keys: any, cb: any) => {
+      (chrome.runtime as any).lastError = { message: 'Sync read failed' };
+      try {
+        cb?.(undefined);
+      } finally {
+        (chrome.runtime as any).lastError = undefined;
+      }
+    });
+
+    await expect(getSettings()).rejects.toThrow('Sync read failed');
   });
 });
 

@@ -32,6 +32,11 @@ import { gpuResourceCache } from '@core/gpu/gpu-resource-cache';
  *   colorAdjust.pass(encoder);
  *   const output = colorAdjust.getOutputTexture();
  */
+function clampFinite(value: number | undefined, fallback: number, min: number, max: number): number {
+  const v = value ?? fallback;
+  return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+}
+
 export class ColorAdjust {
   private device: GPUDevice;
   private pipeline: GPUComputePipeline;
@@ -57,12 +62,12 @@ export class ColorAdjust {
     exposure?: number;
   }) {
     this.device = descriptor.device;
-    this.brightness = descriptor.brightness ?? 0;
-    this.gamma = descriptor.gamma ?? 1;
-    this.contrast = descriptor.contrast ?? 1;
-    this.saturation = descriptor.saturation ?? 1;
-    this.vibrance = descriptor.vibrance ?? 0;
-    this.exposure = descriptor.exposure ?? 0;
+    this.brightness = clampFinite(descriptor.brightness, 0, -1, 1);
+    this.gamma = clampFinite(descriptor.gamma, 1, 0.1, 4);
+    this.contrast = clampFinite(descriptor.contrast, 1, 0, 2);
+    this.saturation = clampFinite(descriptor.saturation, 1, 0, 2);
+    this.vibrance = clampFinite(descriptor.vibrance, 0, -1, 1);
+    this.exposure = clampFinite(descriptor.exposure, 0, -3, 3);
 
     const inputSize = {
       width: descriptor.inputTexture.width,
@@ -90,17 +95,9 @@ export class ColorAdjust {
 
     this.writeParams();
 
-    // Create shader module (shared/cached per device — immutable)
+    // Create shader module and compute pipeline (shared/cached per device)
     const shaderModule = gpuResourceCache.getShaderModule(this.device, COLOR_ADJUST_SHADER, 'color-adjust');
-
-    // Create compute pipeline
-    this.pipeline = this.device.createComputePipeline({
-      layout: 'auto',
-      compute: {
-        module: shaderModule,
-        entryPoint: 'main',
-      },
-    });
+    this.pipeline = gpuResourceCache.getComputePipeline(this.device, shaderModule, 'color-adjust');
 
     // Create bind group
     this.bindGroup = this.device.createBindGroup({
@@ -173,7 +170,7 @@ export class ColorAdjust {
   }
 
   /** Clean up GPU resources */
-  destroy(): void {
+  dispose(): void {
     this.outputTexture.destroy();
     this.paramsBuffer.destroy();
     this.params2Buffer.destroy();

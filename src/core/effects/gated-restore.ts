@@ -137,10 +137,7 @@ export class GatedRestore implements DestroyablePipeline {
       RESTORE_GATE_SHADER,
       'restore-gate',
     );
-    this.pipeline = this.device.createComputePipeline({
-      layout: 'auto',
-      compute: { module: shaderModule, entryPoint: 'main' },
-    });
+    this.pipeline = gpuResourceCache.getComputePipeline(this.device, shaderModule, 'restore-gate');
 
     this.bindGroup = this.device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),
@@ -168,9 +165,15 @@ export class GatedRestore implements DestroyablePipeline {
     switch (param) {
       case 'gateLow':
         this.gateLow = clamped;
+        if (this.gateLow >= this.gateHigh) {
+          this.gateHigh = Math.min(1, this.gateLow + 1e-4);
+        }
         break;
       case 'gateHigh':
         this.gateHigh = clamped;
+        if (this.gateHigh <= this.gateLow) {
+          this.gateLow = Math.max(0, this.gateHigh - 1e-4);
+        }
         break;
       case 'gateStrength':
         this.gateStrength = clamped;
@@ -199,9 +202,13 @@ export class GatedRestore implements DestroyablePipeline {
     return this.outputTexture;
   }
 
-  destroy(): void {
+  dispose(): void {
     this.outputTexture.destroy();
     this.uniformBuffer.destroy();
-    this.restore.destroy?.();
+    try {
+      this.restore.dispose?.();
+    } catch {
+      // Ignore inner restore disposal errors
+    }
   }
 }

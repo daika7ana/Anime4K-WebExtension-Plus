@@ -192,5 +192,11 @@ describe('enhancer-stash', () => {
     it('is safe to call when stash is empty', () => {
       expect(() => clearAllStash()).not.toThrow();
     });
+
+    it('returns false when video has neither currentSrc nor src', () => {
+      const video = document.createElement('video');
+      const enhancer = { getVideoElement: () => video, detach: vi.fn(), destroy: vi.fn() } as any;
+      expect(stashEnhancer(enhancer)).toBe(false);
+    });
   });
 });

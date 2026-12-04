@@ -36,16 +36,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   var lo = 1.0e9;
   var hi = -1.0e9;
+  var base = vec4<f32>(0.0);
   for (var yy = y0; yy <= y1; yy = yy + 1) {
     for (var xx = x0; xx <= x1; xx = xx + 1) {
-      let l = luma709(textureLoad(tex_in, vec2<i32>(xx, yy), 0).rgb);
+      let px = textureLoad(tex_in, vec2<i32>(xx, yy), 0);
+      if (xx == pos.x && yy == pos.y) {
+        base = px;
+      }
+      let l = luma709(px.rgb);
       lo = min(lo, l);
       hi = max(hi, l);
     }
   }
 
-  let m = smoothstep(gate.x, gate.y, hi - lo) * clamp(gate.z, 0.0, 1.0);
-  let base = textureLoad(tex_in, pos, 0);
+  var ramp: f32 = 0.0;
+  if (gate.x < gate.y) {
+    ramp = smoothstep(gate.x, gate.y, hi - lo);
+  }
+  let m = ramp * clamp(gate.z, 0.0, 1.0);
+  if (m <= 0.0) {
+    textureStore(tex_out, pos, base);
+    return;
+  }
   let restored = textureLoad(tex_restore, pos, 0);
   textureStore(tex_out, pos, mix(base, restored, m));
 }

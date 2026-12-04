@@ -38,6 +38,38 @@ export function validateRulePattern(pattern: string): boolean {
  * @param rules Whitelist rules (may be null/undefined)
  * @returns The enabled rules that match; empty for no rules or an invalid URL
  */
+/** Linear-time O(N*M) case-insensitive glob matcher (`*` matches 0+ chars). */
+function matchWildcardCaseInsensitive(pattern: string, text: string): boolean {
+  const p = pattern.toLowerCase();
+  const t = text.toLowerCase();
+  let pi = 0;
+  let ti = 0;
+  let starPi = -1;
+  let starTi = 0;
+
+  while (ti < t.length) {
+    if (pi < p.length && p[pi] === t[ti]) {
+      pi++;
+      ti++;
+    } else if (pi < p.length && p[pi] === '*') {
+      starPi = pi;
+      starTi = ti;
+      pi++;
+    } else if (starPi !== -1) {
+      pi = starPi + 1;
+      starTi++;
+      ti = starTi;
+    } else {
+      return false;
+    }
+  }
+
+  while (pi < p.length && p[pi] === '*') {
+    pi++;
+  }
+  return pi === p.length;
+}
+
 export function getMatchingWhitelistRules(
   url: string,
   rules: WhitelistRule[] | null | undefined,
@@ -46,21 +78,25 @@ export function getMatchingWhitelistRules(
 
   try {
     const parsedUrl = new URL(url);
-    // Remove protocol and query parameters
-    const baseUrl = parsedUrl.hostname + parsedUrl.pathname;
 
     return rules.filter(rule => {
       if (!rule.enabled) return false;
 
-      // Convert wildcard pattern to regular expression
-      // Escape all regex metacharacters, then convert wildcards to regex equivalents
-      const regexPattern = rule.pattern
-        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')  // Escape all regex special chars
-        .replace(/\*/g, '.*');                     // Then convert wildcards to .*
+      const slashIdx = rule.pattern.indexOf('/');
+      if (slashIdx === -1) {
+        // Bare hostname/host pattern: match root path only.
+        if (parsedUrl.pathname !== '/' && parsedUrl.pathname !== '') return false;
+        const targetHost = rule.pattern.includes(':') ? parsedUrl.host : parsedUrl.hostname;
+        return matchWildcardCaseInsensitive(rule.pattern, targetHost);
+      }
 
-      // Create a case-insensitive, fully anchored regular expression
-      const regex = new RegExp(`^${regexPattern}$`, 'i');
-      return regex.test(baseUrl);
+      const hostPattern = rule.pattern.slice(0, slashIdx);
+      const pathPattern = rule.pattern.slice(slashIdx);
+      const targetHost = hostPattern.includes(':') ? parsedUrl.host : parsedUrl.hostname;
+      return (
+        matchWildcardCaseInsensitive(hostPattern, targetHost)
+        && matchWildcardCaseInsensitive(pathPattern, parsedUrl.pathname)
+      );
     });
   } catch (error) {
     console.error('[Whitelist] URL matching failed:', error);
@@ -82,7 +118,9 @@ export function isUrlWhitelisted(url: string, rules: WhitelistRule[]): boolean {
  * whitelist state.
  */
 export function notifyWhitelistUpdated(): void {
-  sendMessage({ type: 'WHITELIST_UPDATED' });
+  Promise.resolve(sendMessage({ type: 'WHITELIST_UPDATED' })).catch(() => {
+    // Background/options listener may not be awake — ignore silently
+  });
 }
 
 /**
@@ -99,11 +137,9 @@ export async function addWhitelistRule(pattern: string, enabled: boolean = true)
   const existingRule = newWhitelist.find(r => r.pattern === pattern);
 
   if (existingRule) {
-    // Already enabled — nothing to do.
-    if (existingRule.enabled) return;
+    if (existingRule.enabled === enabled) return;
 
-    // Re-enable the previously disabled rule and persist the change.
-    existingRule.enabled = true;
+    existingRule.enabled = enabled;
     await saveSettings({ whitelist: newWhitelist });
 
     notifyWhitelistUpdated();
@@ -154,6 +190,13 @@ export async function updateWhitelistRule(oldPattern: string, update: boolean | 
         // Update enabled state
         whitelist[ruleIndex].enabled = update;
       } else {
+        const lowerUpdate = update.toLowerCase();
+        const duplicate = whitelist.some(
+          (r, idx) => idx !== ruleIndex && r.pattern.toLowerCase() === lowerUpdate,
+        );
+        if (duplicate) {
+          throw new Error(`Duplicate whitelist pattern: ${update}`);
+        }
         // Update pattern string
         whitelist[ruleIndex].pattern = update;
       }

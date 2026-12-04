@@ -23,10 +23,15 @@ export function initBenchmarkPanel(
   // --- Tier Select Change ---
   tierSelect.addEventListener('change', async (e) => {
     const tier = (e.target as HTMLSelectElement).value as PerformanceTier;
-    ctx.setTier(tier);
-    await saveLocalSettings({ performanceTier: tier });
-    onTierChanged();
-    ctx.notifyUpdate();
+    try {
+      await saveLocalSettings({ performanceTier: tier });
+      ctx.setTier(tier);
+      onTierChanged();
+      ctx.notifyUpdate();
+    } catch {
+      tierSelect.value = ctx.getTier();
+      showToast(t('saveFailed', 'Failed to save settings'), 'error');
+    }
   });
 
   // --- Run Benchmark ---
@@ -34,10 +39,12 @@ export function initBenchmarkPanel(
     runBenchmarkBtn.disabled = true;
     runBenchmarkBtn.textContent = t('testing', 'Testing...');
 
-    // Show progress bar
+    // Show & reset progress bar
     const progressContainer = document.getElementById('benchmark-progress');
     const progressFill = document.getElementById('benchmark-progress-fill');
     const progressText = document.getElementById('benchmark-progress-text');
+    if (progressFill) progressFill.style.width = '0%';
+    if (progressText) progressText.textContent = '';
     if (progressContainer) progressContainer.style.display = 'block';
 
     try {

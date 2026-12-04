@@ -22,21 +22,39 @@ export function initWhitelistActions(opts: {
     whitelistButtons,
   } = opts;
 
+  const isHttpUrl = (rawUrl: string | undefined): boolean => {
+    if (!rawUrl) return false;
+    try {
+      const protocol = new URL(rawUrl).protocol;
+      return protocol === 'http:' || protocol === 'https:';
+    } catch {
+      return false;
+    }
+  };
+
   // Show the remove button and hide the add buttons when the URL is whitelisted.
   const renderWhitelistControls = (url: string, rules: WhitelistRule[] | null | undefined): void => {
-    const isWhitelisted = getMatchingWhitelistRules(url, rules).length > 0;
+    const allowed = isHttpUrl(url);
+    addCurrentPageBtn.disabled = !allowed;
+    addCurrentDomainBtn.disabled = !allowed;
+    addParentPathBtn.disabled = !allowed;
+    removeFromWhitelistBtn.disabled = !allowed;
+    const isWhitelisted = allowed && getMatchingWhitelistRules(url, rules).length > 0;
     whitelistButtons.hidden = isWhitelisted;
     removeFromWhitelistBtn.hidden = !isWhitelisted;
   };
 
   // Whitelist enable/disable toggle change handler
   whitelistToggle.addEventListener('change', async () => {
+    const nextEnabled = whitelistToggle.checked;
     try {
-      await saveSettings({ whitelistEnabled: whitelistToggle.checked });
+      await saveSettings({ whitelistEnabled: nextEnabled });
       notifyWhitelistUpdated();
-      console.log('Whitelist enabled:', whitelistToggle.checked);
+      console.log('Whitelist enabled:', nextEnabled);
     } catch (error) {
       console.error('Error saving whitelist toggle:', error);
+      whitelistToggle.checked = !nextEnabled;
+      showToast(t('saveFailed', 'Failed to save settings'), 'error');
     }
   });
 
@@ -48,7 +66,7 @@ export function initWhitelistActions(opts: {
     try {
       const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
       const tabUrl = tabs[0]?.url;
-      if (tabUrl) {
+      if (tabUrl && isHttpUrl(tabUrl)) {
         const url = new URL(tabUrl);
         const cleanUrl = url.hostname + url.pathname;
         await addWhitelistRule(cleanUrl);
@@ -65,7 +83,7 @@ export function initWhitelistActions(opts: {
     try {
       const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
       const tabUrl = tabs[0]?.url;
-      if (tabUrl) {
+      if (tabUrl && isHttpUrl(tabUrl)) {
         const url = new URL(tabUrl);
         const pattern = `${url.hostname}/*`;
         await addWhitelistRule(pattern);
@@ -82,11 +100,11 @@ export function initWhitelistActions(opts: {
     try {
       const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
       const tabUrl = tabs[0]?.url;
-      if (tabUrl) {
+      if (tabUrl && isHttpUrl(tabUrl)) {
         const url = new URL(tabUrl);
         const pathParts = url.pathname.split('/').filter(p => p);
         const parentPath = pathParts.length > 1 ? pathParts.slice(0, -1).join('/') : '';
-        const pattern = `${url.hostname}/${parentPath}/*`;
+        const pattern = parentPath ? `${url.hostname}/${parentPath}/*` : `${url.hostname}/*`;
         await addWhitelistRule(pattern);
         showToast(t('parentPathAdded', 'Parent path added to whitelist'), 'success');
         renderWhitelistControls(tabUrl, [{ pattern, enabled: true }]);

@@ -300,7 +300,7 @@ describe('Debanding', () => {
       const outputTexture = db.getOutputTexture();
       const paramsBuffer = (mockDevice.createBuffer as any).mock.results[0]?.value;
 
-      db.destroy();
+      db.dispose();
 
       expect((outputTexture as any).destroy).toHaveBeenCalled();
       expect(paramsBuffer.destroy).toHaveBeenCalled();

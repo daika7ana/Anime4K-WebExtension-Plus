@@ -16,7 +16,7 @@ import { resolveEffectReference, type EffectResolution } from '@utils/effect-reg
 import { PipelinePreWarmer } from './pipeline-prewarmer';
 import type { PreWarmEffectRef, PreWarmTarget } from './pipeline-prewarmer';
 import { planChainGeometryPreview, isSuppressedIndex, DEFAULT_MAX_INTERMEDIATE_PIXELS, type ChainGeometryLimits, type RestoreSuppression } from './effect-chain';
-import { compileEffectChain, destroyPipelines } from './effect-chain-compiler';
+import { compileEffectChain, disposePipelines } from './effect-chain-compiler';
 import { createEffectCompiler, derivePostEpilogueFlags, deriveRestoreFlags, deriveUpscaleFactors, wrapGatedRestore } from './compile-policy';
 import { selectGatedRestoreOptions } from '@core/effects/gated-restore';
 
@@ -98,16 +98,10 @@ export async function buildEffectPipelines(params: BuildPipelinesParams): Promis
   } catch {
     // Ignore error; the device may have been lost
   }
+  // Safely dispose old pipelines even if this build is already stale, since
+  // the caller cleared `this.pipelines = []` before invoking us.
+  disposePipelines(oldPipelines);
   if (isStale()) return []; // Superseded by a newer build
-
-  // Safely destroy old pipelines
-  for (const p of oldPipelines) {
-    try {
-      p.destroy?.();
-    } catch {
-      // Ignore individual pipeline destruction errors
-    }
-  }
 
   // Use the cached module to avoid repeated dynamic imports
   if (!cachedAnime4KModule) {
@@ -321,7 +315,7 @@ export async function buildEffectPipelines(params: BuildPipelinesParams): Promis
     // `result.pipelines` is always empty here. Destroy defensively anyway: this
     // path must never hand back a leaked (undestroyed) pipeline if the contract
     // ever changes, and `destroyPipelines` is idempotent over an empty list.
-    destroyPipelines(result.pipelines);
+    disposePipelines(result.pipelines);
     // Keep `labels` consistent with the returned [].
     labels?.splice(0, labels.length);
     return []; // Superseded
@@ -341,7 +335,7 @@ export async function buildEffectPipelines(params: BuildPipelinesParams): Promis
   // optimizations. By NOT waiting for onSubmittedWorkDone(), we eliminate 400-800ms of
   // UI freeze. The first real render frame will naturally wait for this to complete
   // because GPUQueue.submit() maintains ordering.
-  if (pipelines.length > 1) { // Skip dummy pipeline case
+  if (pipelines.length > 0) { // Warm up all non-empty effect chains (including 1-effect chains)
     try {
       const warmupEncoder = device.createCommandEncoder();
       for (const pipeline of pipelines) {

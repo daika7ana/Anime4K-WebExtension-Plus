@@ -45,8 +45,8 @@ function buildSliderConfig(
     paramKey,
     labelKey: param.labelKey ?? paramKey,
     labelFallback: param.labelFallback ?? paramKey,
-    sliderMin: isPercent ? 0 : Math.round(min * 10),
-    sliderMax: isPercent ? 100 : Math.round(max * 10),
+    sliderMin: isPercent ? Math.round(min * 100) : Math.round(min * 10),
+    sliderMax: isPercent ? Math.round(max * 100) : Math.round(max * 10),
     defaultValue,
     toSlider: isPercent ? (v) => Math.round(v * 100) : (v) => Math.round(v * 10),
     fromSlider: isPercent ? (v) => v / 100 : (v) => v / 10,
@@ -92,11 +92,14 @@ export function renderParamSliders(
     const paramContainer = document.createElement('div');
     paramContainer.className = 'effect-param-container';
 
+    const sliderId = `param-slider-${modeId}-${paramKey}`;
     const label = document.createElement('label');
+    label.htmlFor = sliderId;
     label.textContent = t(cfg.labelKey, cfg.labelFallback);
     label.className = 'effect-param-label';
 
     const slider = document.createElement('input');
+    slider.id = sliderId;
     slider.type = 'range';
     slider.min = String(cfg.sliderMin);
     slider.max = String(cfg.sliderMax);

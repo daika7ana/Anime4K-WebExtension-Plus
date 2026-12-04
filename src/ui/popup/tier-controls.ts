@@ -15,7 +15,9 @@ export function initTierControls(opts: {
   function updateActiveTier(tier: PerformanceTier): void {
     tierButtons.forEach(btn => {
       const btnTier = btn.getAttribute('data-tier') as PerformanceTier;
-      btn.classList.toggle('active', btnTier === tier);
+      const isActive = btnTier === tier;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
     });
   }
 

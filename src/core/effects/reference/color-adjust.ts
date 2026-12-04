@@ -120,7 +120,7 @@ export function referenceColorAdjust(
     // 6. Vibrance: recompute luminance after saturation, then mix by
     //    1 + vibrance * (1 - chroma), where chroma is max - min.
     const lum2 = luminance(r, g, b);
-    const chroma = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
+    const chroma = clamp01(Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)));
     const factor = 1 + vibrance * (1 - chroma);
     r = mix(lum2, r, factor);
     g = mix(lum2, g, factor);

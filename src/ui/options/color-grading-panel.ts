@@ -114,7 +114,9 @@ export function renderColorGradingSliders(
     const labelContainer = document.createElement('div')
     labelContainer.className = 'effect-param-label-container'
 
+    const sliderId = `color-grading-slider-${cfg.paramKey}`
     const label = document.createElement('label')
+    label.htmlFor = sliderId
     label.textContent = t(cfg.labelKey, cfg.labelFallback)
     label.className = 'effect-param-label'
 
@@ -126,10 +128,12 @@ export function renderColorGradingSliders(
     labelContainer.appendChild(desc)
 
     const slider = document.createElement('input')
+    slider.id = sliderId
     slider.type = 'range'
     slider.min = String(cfg.sliderMin)
     slider.max = String(cfg.sliderMax)
-    slider.value = String(cfg.toSlider(settings[cfg.paramKey] ?? cfg.defaultValue))
+    const rawParam = settings[cfg.paramKey]
+    slider.value = String(rawParam !== undefined ? cfg.toSlider(rawParam) : cfg.defaultValue)
     slider.className = 'effect-param-slider'
     slider.disabled = !enabled
 

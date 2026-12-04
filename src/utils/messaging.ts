@@ -62,7 +62,16 @@ export function onMessage(
     sendResponse: (response?: unknown) => void,
   ): boolean | void => {
     if (isRuntimeMessage(request)) {
-      return handler(request, sender, sendResponse) as boolean | void;
+      const result = handler(request, sender, sendResponse);
+      // Never return a Promise to chrome.runtime.onMessage (in Firefox MV3 it
+      // claims the response channel for every message, even unhandled ones).
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        (result as Promise<unknown>).catch((err) => {
+          console.error('[Messaging] Async message handler failed:', err);
+        });
+        return false;
+      }
+      return result as boolean | void;
     }
     return false;
   };

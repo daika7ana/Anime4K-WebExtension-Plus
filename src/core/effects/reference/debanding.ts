@@ -136,7 +136,7 @@ export function referenceDebanding(
       const diff = Math.abs(lumE - lumAvg);
 
       // Banding mask: lower threshold -> more aggressive detection.
-      const bandMask = 1 - smoothstep(0, bandThreshold, diff);
+      const bandMask = bandThreshold <= 0 ? 0 : 1 - smoothstep(0, bandThreshold, diff);
 
       // Same scalar dither applied to all three channels.
       const dither = bayer4(x, y) * 2 - 1;

@@ -9,9 +9,10 @@ import type { BackendRegistry } from 'anime4k-webgpu-async';
 import { resolveEffectChain } from '@utils/effect-chain-templates';
 import { resolveEffectReference, type EffectResolution } from '@utils/effect-registry';
 import { gpuResourceCache } from '@core/gpu/gpu-resource-cache';
-import { compileEffectChain, destroyPipelines } from './effect-chain-compiler';
+import { compileEffectChain, disposePipelines } from './effect-chain-compiler';
 import { DEFAULT_RESTORE_POLICY } from './effect-chain';
 import { createEffectCompiler, derivePostEpilogueFlags, deriveRestoreFlags, deriveUpscaleFactors } from './compile-policy';
+import { resolveAdapterOptions } from './gpu-device-manager';
 import { selectGatedRestoreOptions } from '@core/effects/gated-restore';
 
 // Test configuration
@@ -171,7 +172,7 @@ async function safeDestroyPipelines(device: GPUDevice, pipelines: DestroyablePip
         // Ignore error
     }
 
-    destroyPipelines(pipelines);
+    disposePipelines(pipelines);
 }
 
 /** Options for {@link runGPUBenchmark}. */
@@ -203,7 +204,7 @@ export async function runGPUBenchmark(
         throw new Error('WebGPU not supported');
     }
 
-    const adapter = await navigator.gpu.requestAdapter();
+    const adapter = await navigator.gpu.requestAdapter(resolveAdapterOptions());
     if (!adapter) {
         throw new Error('No GPU adapter available');
     }
@@ -259,17 +260,18 @@ export async function runGPUBenchmark(
 
         console.log('[GPUBenchmark] Starting benchmark...');
 
+        // Upload immutable test data once before warmup and tier runs
+        device.queue.writeTexture(
+            { texture: inputTexture },
+            testData,
+            { bytesPerRow: TEST_WIDTH * 4, rowsPerImage: TEST_HEIGHT },
+            [TEST_WIDTH, TEST_HEIGHT]
+        );
+        await device.queue.onSubmittedWorkDone();
+
         // Global warmup phase: run multiple frames with performance effect chain to warm up GPU
         console.log('[GPUBenchmark] Global warmup phase...');
         {
-            device.queue.writeTexture(
-                { texture: inputTexture },
-                testData,
-                { bytesPerRow: TEST_WIDTH * 4, rowsPerImage: TEST_HEIGHT },
-                [TEST_WIDTH, TEST_HEIGHT]
-            );
-            await device.queue.onSubmittedWorkDone();
-
             const warmupEffects = resolveEffectChain('A+A', 'performance');
             await runEffectChainTest(
                 device, inputTexture, warmupEffects, Anime4K,
@@ -294,21 +296,6 @@ export async function runGPUBenchmark(
                 progress: (i + 0.5) / tiers.length,
                 completed: false,
             });
-
-            // Re-upload the shared input texture for this tier.
-            try {
-                device.queue.writeTexture(
-                    { texture: inputTexture },
-                    testData,
-                    { bytesPerRow: TEST_WIDTH * 4, rowsPerImage: TEST_HEIGHT },
-                    [TEST_WIDTH, TEST_HEIGHT]
-                );
-                // Wait for texture write to complete
-                await device.queue.onSubmittedWorkDone();
-            } catch (error) {
-                console.warn(`[GPUBenchmark] Failed to upload input texture for ${tier}:`, error);
-                break;
-            }
 
             try {
                 // Set crash recovery flag
@@ -553,10 +540,10 @@ export async function runEffectChainTest(
  */
 async function getGPUAdapterInfo(adapter: GPUAdapter): Promise<string> {
     try {
-        const gpuAdapter = adapter as unknown as GPUAdapterWithInfo;
-        const info = gpuAdapter.requestAdapterInfo
-            ? await gpuAdapter.requestAdapterInfo()
-            : { vendor: '', architecture: '', device: '', description: '' };
+        const gpuAdapter = adapter as unknown as GPUAdapterWithInfo & { info?: Partial<GPUAdapterInfo> };
+        const info = gpuAdapter.info
+            ?? (gpuAdapter.requestAdapterInfo ? await gpuAdapter.requestAdapterInfo() : undefined)
+            ?? { vendor: '', architecture: '', device: '', description: '' };
 
         return JSON.stringify({
             vendor: info.vendor || 'unknown',

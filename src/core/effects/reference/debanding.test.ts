@@ -152,6 +152,18 @@ describe('referenceDebanding', () => {
     }
   });
 
+  it('is the exact identity with no NaN when bandThreshold is 0', () => {
+    const input = buildRgba([
+      [128, 128, 128], [128, 128, 128],
+      [64, 128, 192], [64, 128, 192],
+    ]);
+    const output = referenceDebanding(input, 2, 2, {
+      strength: 1,
+      bandThreshold: 0,
+    });
+    expect(output).toEqual(input);
+  });
+
   it('rejects invalid dimensions and mismatched input length', () => {
     expect(() => referenceDebanding(new Uint8Array(0), 0, 1, { strength: 0, bandThreshold: 0.08 }))
       .toThrow(/dimensions/);

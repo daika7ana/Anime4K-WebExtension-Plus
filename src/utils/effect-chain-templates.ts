@@ -52,6 +52,10 @@ const EFFECT_CHAIN_TEMPLATES: Record<BaseMode, Record<PerformanceTier, string[]>
     },
 };
 
+const EFFECTS_BY_CLASS_NAME = new Map<string, EnhancementEffect>(
+    AVAILABLE_EFFECTS.map(effect => [effect.className, effect]),
+);
+
 /**
  * Resolve the effect chain for a given base mode and performance tier
  * @param baseMode Base mode (A, B, C, A+A, B+B, C+A)
@@ -63,9 +67,14 @@ export function resolveEffectChain(
     tier: PerformanceTier
 ): EnhancementEffect[] {
     const classNames = EFFECT_CHAIN_TEMPLATES[baseMode][tier];
-    return classNames
-        .map(className => AVAILABLE_EFFECTS.find(e => e.className === className))
-        .filter((e): e is EnhancementEffect => !!e);
+    const resolved: EnhancementEffect[] = [];
+    for (const className of classNames) {
+        const effect = EFFECTS_BY_CLASS_NAME.get(className);
+        if (effect) {
+            resolved.push(effect.params ? { ...effect, params: { ...effect.params } } : { ...effect });
+        }
+    }
+    return resolved;
 }
 
 

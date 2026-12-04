@@ -216,6 +216,25 @@ describe('OverlayManager', () => {
   });
 
   // ── detach() ──────────────────────────────────────────────────
+  describe('re-enable after hideCanvas()', () => {
+    it('applies layout styles to a freshly recreated canvas', () => {
+      const video = createTestVideo();
+      const manager = OverlayManager.create(video);
+
+      manager.getCanvas();
+      manager.showCanvas();
+      manager.hideCanvas();
+
+      const second = manager.getCanvas();
+      manager.showCanvas();
+
+      expect(second.style.position).toBe('absolute');
+      expect(second.style.width).toBe('640px');
+      expect(second.style.height).toBe('360px');
+      manager.destroy();
+    });
+  });
+
   describe('detach()', () => {
     it('removes the host from the DOM', () => {
       const video = createTestVideo();

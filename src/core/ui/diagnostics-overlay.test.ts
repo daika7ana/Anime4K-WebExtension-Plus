@@ -317,7 +317,7 @@ describe('DiagnosticsOverlay', () => {
       // Inside the throttle window: the sample is recorded, the DOM is not written.
       currentTime = 16.67;
       overlay.update(0, 4);
-      expect(overlay['frameTimes'].length).toBe(1);
+      expect(overlay['frameTimesCount']).toBe(1);
       expect(frameTimeEl.textContent).toBe('0.0 ms');
 
       // Past 200 ms the sample is written out.
@@ -368,7 +368,7 @@ describe('DiagnosticsOverlay', () => {
       }
 
       // Should only keep last 60 entries
-      expect(overlay['frameTimes'].length).toBe(60);
+      expect(overlay['frameTimesCount']).toBe(60);
 
       overlay.destroy();
     });
@@ -401,14 +401,14 @@ describe('DiagnosticsOverlay', () => {
         currentTime = i * (1000 / 60);
         overlay.update(0, 4);
       }
-      expect(overlay['frameTimes'].length).toBeGreaterThan(0);
+      expect(overlay['frameTimesCount']).toBeGreaterThan(0);
 
       // Large gap (e.g. tab was hidden) — should reset the buffer
       currentTime += 1000; // 1 second gap (>500ms threshold)
       overlay.update(0, 4);
 
       // Buffer should be empty after the reset, and the repaint shows no FPS.
-      expect(overlay['frameTimes'].length).toBe(0);
+      expect(overlay['frameTimesCount']).toBe(0);
       expect(overlay['fpsEl']?.textContent).toBe('0.00');
 
       // Recovery: normal frames sample again (buffer refilled) and the average
@@ -417,7 +417,7 @@ describe('DiagnosticsOverlay', () => {
         currentTime += 1000 / 60;
         overlay.update(0, 4);
       }
-      expect(overlay['frameTimes'].length).toBe(12);
+      expect(overlay['frameTimesCount']).toBe(12);
       expect(overlay['fpsEl']?.textContent).toBe('60.00');
 
       overlay.destroy();

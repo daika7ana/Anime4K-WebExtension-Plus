@@ -58,14 +58,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // For any non-black 8-bit input mxRGB >= 2/255, so this is bit-identical on
   // the normal path.
   let rcpMRGB = 1.0 / max(mxRGB, vec3<f32>(1e-8));
-  var ampRGB = clamp(min(mnRGB, 2.0 - mxRGB) * rcpMRGB, vec3<f32>(0.0), vec3<f32>(1.0));
+  let ampRGB = clamp(min(mnRGB, 2.0 - mxRGB) * rcpMRGB, vec3<f32>(0.0), vec3<f32>(1.0));
 
-  // Shaping amount of sharpening
-  ampRGB = inverseSqrt(ampRGB);
-
-  // Peak value derived from sharpness parameter (maps 0..1 to 8..5)
+  // Peak value derived from sharpness parameter (maps 0..1 to 8..5).
+  // Use sqrt(ampRGB) * (-1.0 / peak) instead of -(1.0 / (inverseSqrt(ampRGB) * peak))
+  // to avoid WGSL undefined behavior from inverseSqrt(0.0) on black/white pixels.
   let peak = -3.0 * sharpness + 8.0;
-  let wRGB = -(1.0 / (ampRGB * peak));
+  let wRGB = sqrt(ampRGB) * (-1.0 / peak);
 
   let rcpWeightRGB = 1.0 / (4.0 * wRGB + 1.0);
 

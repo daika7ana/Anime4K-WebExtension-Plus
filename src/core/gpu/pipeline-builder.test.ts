@@ -85,7 +85,7 @@ function mkEmptyPipeline(): DestroyablePipeline {
     pass: () => Promise.resolve(),
     getOutputTexture: () => ({ destroy: vi.fn() } as any),
     updateParam: () => {},
-    destroy: vi.fn(),
+    dispose: vi.fn(),
   };
 }
 
@@ -244,7 +244,7 @@ describe('buildEffectPipelines', () => {
     // The effect class is constructed for real, then the chain-level stale check
     // fires after the main loop. The built pipeline owns an output texture and
     // must be destroyed rather than dropped alive.
-    const destroySpy = vi.spyOn(libraryClasses.DoG.prototype, 'destroy');
+    const disposeSpy = vi.spyOn(libraryClasses.DoG.prototype, 'dispose');
     try {
       const labels: string[] = [];
       // Call order: builder's pre-destroy check (1), post-prewarm check (2),
@@ -255,7 +255,7 @@ describe('buildEffectPipelines', () => {
         labels,
         isStale: () => ++staleChecks >= 3,
       });
-      // No-op pre-warmer so the dummy probe does not add destroy calls.
+      // No-op pre-warmer so the dummy probe does not add dispose calls.
       (params as { preWarmer: PipelinePreWarmer }).preWarmer = {
         warm: vi.fn().mockResolvedValue(undefined),
         invalidate: vi.fn(),
@@ -265,9 +265,9 @@ describe('buildEffectPipelines', () => {
 
       expect(pipelines).toEqual([]);
       expect(labels).toEqual([]);
-      expect(destroySpy).toHaveBeenCalledTimes(1);
+      expect(disposeSpy).toHaveBeenCalledTimes(1);
     } finally {
-      destroySpy.mockRestore();
+      disposeSpy.mockRestore();
     }
   });
 
@@ -286,8 +286,8 @@ describe('buildEffectPipelines', () => {
     // onSubmittedWorkDone should have been called
     expect(mock.device.queue.onSubmittedWorkDone).toHaveBeenCalled();
 
-    // Old pipeline's destroy should have been called
-    expect(oldPipe.destroy).toHaveBeenCalled();
+    // Old pipeline's dispose should have been called
+    expect(oldPipe.dispose).toHaveBeenCalled();
   });
 
   // ── onProgress callbacks ──

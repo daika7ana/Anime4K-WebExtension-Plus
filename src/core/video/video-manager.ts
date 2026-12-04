@@ -65,15 +65,17 @@ const autoEnabledEnhancers = new WeakSet<VideoEnhancer>();
 function cleanupVideoEnhancer(video: HTMLVideoElement): void {
   const enhancer = getEnhancer(video);
   if (enhancer) {
-    if (video.hasAttribute(ANIME4K_APPLIED_ATTR)) {
-      stashEnhancer(enhancer);
-    } else {
+    if (!video.hasAttribute(ANIME4K_APPLIED_ATTR) || !stashEnhancer(enhancer)) {
       enhancer.destroy();
     }
     dissociateEnhancer(video);
     console.log('[Anime4KWebExt] Cleaned up or stashed enhancer for video:', video);
   }
 }
+
+const userCancelledAutoEnable = new WeakSet<HTMLVideoElement>();
+let pendingAddedNodes = new Set<Element>();
+let mutationDebounceTimer: number | null = null;
 
 /**
  * Processes a single video element by adding an enhancer.
@@ -114,7 +116,10 @@ export function processVideoElement(videoEl: HTMLVideoElement, source: string): 
     // Any explicit user toggle (button, hotkey, popup) makes this enhancer
     // user-controlled, so the page-level "disable all auto" switch must leave
     // it alone from then on.
-    enhancer.onUserToggle = () => autoEnabledEnhancers.delete(enhancer);
+    enhancer.onUserToggle = () => {
+      autoEnabledEnhancers.delete(enhancer);
+      userCancelledAutoEnable.add(videoEl);
+    };
     // Register in the Map immediately to establish a "lock"
     associateEnhancer(videoEl, enhancer);
     console.log('[Anime4KWebExt] Associated new enhancer to video:', videoEl);
@@ -170,10 +175,9 @@ async function maybeAutoEnable(videoEl: HTMLVideoElement, enhancer: VideoEnhance
     const settings = await getSettings();
     if (!settings.autoEnableOnWhitelist) return;
     if (!settings.whitelistEnabled) return;
-    // The enhancer may have been destroyed/dissociated while awaiting settings.
     if (getEnhancer(videoEl) !== enhancer) return;
-    // Only auto-enable if the video isn't already enhanced
-    if (videoEl.hasAttribute(ANIME4K_APPLIED_ATTR)) return;
+    // Only auto-enable if the video isn't already enhanced or cancelled by user
+    if (videoEl.hasAttribute(ANIME4K_APPLIED_ATTR) || userCancelledAutoEnable.has(videoEl)) return;
 
     const settleMs = typeof settings.autoEnableSettleMs === 'number'
       ? settings.autoEnableSettleMs
@@ -186,9 +190,9 @@ async function maybeAutoEnable(videoEl: HTMLVideoElement, enhancer: VideoEnhance
       await new Promise(resolve => setTimeout(resolve, settleMs));
 
       // Re-validate after the settle window: cancel silently if the enhancer was
-      // destroyed/dissociated or the video got enhanced in the meantime.
+      // destroyed/dissociated, cancelled by user, or the video got enhanced in the meantime.
       if (getEnhancer(videoEl) !== enhancer) return;
-      if (videoEl.hasAttribute(ANIME4K_APPLIED_ATTR)) return;
+      if (videoEl.hasAttribute(ANIME4K_APPLIED_ATTR) || userCancelledAutoEnable.has(videoEl)) return;
     }
 
     // The eligibility gate applies on both paths (delay and no-delay).
@@ -209,14 +213,14 @@ async function maybeAutoEnable(videoEl: HTMLVideoElement, enhancer: VideoEnhance
         return; // never loaded, or errored: give up silently (no modal)
       }
       if (getEnhancer(videoEl) !== enhancer) return;
-      if (videoEl.hasAttribute(ANIME4K_APPLIED_ATTR)) return; // user enabled manually meanwhile
+      if (videoEl.hasAttribute(ANIME4K_APPLIED_ATTR) || userCancelledAutoEnable.has(videoEl)) return; // user enabled/cancelled meanwhile
       if (!isEligibleForAutoEnable(videoEl)) return;          // collapsed/hidden during the wait
       const latest = await getSettings();
       if (!latest.autoEnableOnWhitelist || !latest.whitelistEnabled) return;
     }
 
     autoEnabledEnhancers.add(enhancer);
-    await enhancer.toggleEnhancement();
+    await enhancer.toggleEnhancement(false, true);
   } catch (error) {
     console.warn('[Anime4KWebExt] Auto-enable failed:', error);
   }
@@ -274,6 +278,18 @@ function processDoc(doc: Document | ShadowRoot): void {
 /**
  * Initialize the page, set up event listeners and DOM observer
  */
+function scanRootForVideosAndShadowRoots(root: Document | ShadowRoot | Element, source: string): void {
+  root.querySelectorAll('video').forEach(video => processVideoElement(video, source));
+  const elements = root.querySelectorAll('*');
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
+    if (el.shadowRoot) {
+      processDoc(el.shadowRoot);
+      scanRootForVideosAndShadowRoots(el.shadowRoot, `${source}:shadow`);
+    }
+  }
+}
+
 export function initializeOnPage(): void {
   if (domObserver) {
     console.warn('[Anime4KWebExt] initializeOnPage called while already initialized. Ignoring.');
@@ -282,8 +298,8 @@ export function initializeOnPage(): void {
   // 1. Process the main document for media event delegation
   processDoc(document);
   
-  // 2. Initial scan of existing videos
-  document.querySelectorAll('video').forEach(video => processVideoElement(video, 'initial-scan'));
+  // 2. Initial scan of existing videos (including pre-existing Shadow DOMs)
+  scanRootForVideosAndShadowRoots(document, 'initial-scan');
 
   // 3. Set up the DOM observer. It handles pages both with and without an
   // existing video: additions are picked up on the same mutation trigger.
@@ -294,18 +310,13 @@ export function initializeOnPage(): void {
  * Set up DOM observer to watch for newly added video elements and Shadow DOM creation
  */
 function setupDOMObserver(): MutationObserver {
-  let pendingAddedNodes: Node[] = [];
-  let mutationDebounceTimer: number | null = null;
-
   const processBatchedMutations = () => {
     const nodes = pendingAddedNodes;
-    pendingAddedNodes = [];
+    pendingAddedNodes = new Set<Element>();
     mutationDebounceTimer = null;
 
-    for (const node of nodes) {
-      // Quick check: skip nodes that cannot contain videos
-      if (node.nodeType !== Node.ELEMENT_NODE) continue;
-      const element = node as Element;
+    for (const element of nodes) {
+      if (!element.isConnected) continue;
       const tagName = element.tagName;
 
       // Fast path: the node itself is a video
@@ -318,48 +329,53 @@ function setupDOMObserver(): MutationObserver {
       if (tagName === 'SCRIPT' || tagName === 'STYLE' || tagName === 'LINK' ||
           tagName === 'META' || tagName === 'BR' || tagName === 'HR') continue;
 
-      // Handle Shadow DOM
+      // Handle Shadow DOM on added element
       if (element.shadowRoot) {
         processDoc(element.shadowRoot);
-        element.shadowRoot.querySelectorAll('video').forEach(video => processVideoElement(video, 'mutation-observer:shadow-dom-scan'));
+        scanRootForVideosAndShadowRoots(element.shadowRoot, 'mutation-observer:shadow-dom-scan');
       }
 
-      // Deep scan: find all nested videos
-      const videos = element.querySelectorAll('video');
-      if (videos.length > 0) {
-        videos.forEach(video => processVideoElement(video, 'mutation-observer:subtree-scan'));
-      }
+      // Deep scan: find all nested videos and shadow roots
+      scanRootForVideosAndShadowRoots(element, 'mutation-observer:subtree-scan');
     }
   };
 
   const handleMutations = (mutationsList: MutationRecord[]) => {
+    let hasAddedElements = false;
+    let hasRemovedElements = false;
+
     for (const mutation of mutationsList) {
-      // A. Collect added nodes (batch processing to reduce querySelectorAll calls)
       mutation.addedNodes.forEach(node => {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
-        pendingAddedNodes.push(node);
+        pendingAddedNodes.add(node as Element);
+        hasAddedElements = true;
       });
 
-      // B. Immediately process removed nodes (cannot delay, otherwise resource leak)
-      mutation.removedNodes.forEach(node => {
-        if (node.nodeType !== Node.ELEMENT_NODE) return;
-        const element = node as Element;
-        if (element.tagName === 'VIDEO') {
-          cleanupVideoEnhancer(element as HTMLVideoElement);
-        } else {
-          element.querySelectorAll('video').forEach(cleanupVideoEnhancer);
+      if (!hasRemovedElements) {
+        for (let i = 0; i < mutation.removedNodes.length; i++) {
+          if (mutation.removedNodes[i].nodeType === Node.ELEMENT_NODE) {
+            hasRemovedElements = true;
+            break;
+          }
         }
-      });
+      }
     }
 
-    // A removed shadow host must release its captured subtree right away.
-    pruneDetachedDocs();
-
-    // Batch process added nodes (debounce: merge multiple DOM changes within the same event loop)
-    if (mutationDebounceTimer !== null) {
-      clearTimeout(mutationDebounceTimer);
+    // Immediately clean up managed videos (including inside Shadow DOM) whose
+    // elements left the document, without scanning unrelated subtrees.
+    if (hasRemovedElements) {
+      for (const video of getAllManagedVideos()) {
+        if (!video.isConnected) {
+          cleanupVideoEnhancer(video);
+        }
+      }
+      pruneDetachedDocs();
     }
-    mutationDebounceTimer = window.setTimeout(processBatchedMutations, 100);
+
+    // Trailing-throttle added nodes so continuous DOM churn cannot starve discovery.
+    if (hasAddedElements && mutationDebounceTimer === null) {
+      mutationDebounceTimer = window.setTimeout(processBatchedMutations, 100);
+    }
   };
 
   const observer = new MutationObserver(handleMutations);
@@ -421,6 +437,12 @@ export async function handleSettingsUpdate(
  * De-initialize the page, thoroughly clean up all resources
  */
 export function deinitializeOnPage(): void {
+  if (mutationDebounceTimer !== null) {
+    clearTimeout(mutationDebounceTimer);
+    mutationDebounceTimer = null;
+  }
+  pendingAddedNodes.clear();
+
   // 1. Disconnect and clear the DOM observer
   if (domObserver) {
     domObserver.disconnect();

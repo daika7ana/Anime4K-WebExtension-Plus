@@ -11,27 +11,6 @@ module.exports = (env, argv) => {
   // `build:dev` sets this to keep console.log/warn in an otherwise production build.
   const keepConsoleLogs = process.env.KEEP_CONSOLE_LOGS === "1";
 
-  const manifest = require("./manifest.json");
-
-  // Keep the emitted manifest in sync with package.json; asserted by
-  // `pnpm check:version` for the built dist-<target>/manifest.json files.
-  manifest.version = pkg.version;
-
-  // Modify manifest based on target browser
-  if (targetBrowser === "firefox") {
-    // Firefox-specific transformations
-    delete manifest.background.service_worker;
-    manifest.background.scripts = ["background.js"];
-    manifest.browser_specific_settings = {
-      gecko: {
-        id: "anime4k-webextension-plus@daika7ana",
-        data_collection_permissions: {
-          required: ["none"],
-        },
-      },
-    };
-  }
-
   return {
     entry: {
       popup: "./src/ui/popup/popup.ts",
@@ -96,11 +75,42 @@ module.exports = (env, argv) => {
         patterns: [
           { from: "*.{png,svg}", context: "public/icons", to: "icons" },
           { from: "public/_locales", to: "_locales" },
-          { from: "rules.json" },
+          {
+            from: "rules.json",
+            transform: (content) => {
+              if (targetBrowser !== "chrome") return content;
+              const rules = JSON.parse(content.toString("utf8"));
+              if (Array.isArray(rules) && rules[0]?.condition) {
+                rules[0].condition.excludedResponseHeaders = [
+                  { header: "access-control-allow-credentials", values: ["true"] },
+                ];
+              }
+              return JSON.stringify(rules, null, 2);
+            },
+          },
           {
             // Emit the (browser-adjusted, version-injected) extension manifest.
             from: "manifest.json",
-            transform: () => JSON.stringify(manifest, null, 2),
+            transform: (content) => {
+              const rawManifest = JSON.parse(content.toString("utf8"));
+              const outManifest = {
+                ...rawManifest,
+                version: pkg.version,
+              };
+              if (targetBrowser === "firefox") {
+                delete outManifest.background.service_worker;
+                outManifest.background = { scripts: ["background.js"] };
+                outManifest.browser_specific_settings = {
+                  gecko: {
+                    id: "anime4k-webextension-plus@daika7ana",
+                    data_collection_permissions: {
+                      required: ["none"],
+                    },
+                  },
+                };
+              }
+              return JSON.stringify(outManifest, null, 2);
+            },
           },
         ],
       }),

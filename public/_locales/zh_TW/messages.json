@@ -642,5 +642,8 @@
   },
   "diagnosticsDetailExpanded": {
     "message": "詳細"
+  },
+  "saveFailed": {
+    "message": "儲存設定失敗。"
   }
 }

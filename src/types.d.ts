@@ -69,16 +69,15 @@ interface EffectClassDescriptor {
 
 // ===== Anime4K Pipeline Types =====
 
-/** Anime4K pipeline with optional destroy() that some implementations expose. */
+/** Anime4K pipeline with optional dispose() that implementations expose. */
 interface DestroyablePipeline extends Anime4KPipeline {
-  destroy?(): void;
+  dispose?(): void;
 }
 
-/** Shape of pipeline objects traversed by safeDestroy -- expose destroy + optional children. */
+/** Shape of pipeline objects traversed by safeDispose -- expose dispose + optional children. */
 interface DisposablePipeline {
-  destroy?: () => void;
+  dispose?: () => void;
   pipelines?: unknown[];
-  outputTexture?: { destroy?: () => void };
 }
 
 // ===== WebGPU Extension Types =====

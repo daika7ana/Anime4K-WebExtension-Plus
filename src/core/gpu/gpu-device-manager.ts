@@ -64,6 +64,7 @@ interface SharedDevice {
   /** Number of outstanding leases. */
   refCount: number;
   lost: boolean;
+  destroyed: boolean;
   lostInfo: GPUDeviceLostInfo | null;
   lostCallbacks: Set<(info: GPUDeviceLostInfo) => void>;
 }
@@ -88,7 +89,7 @@ const preWarmer = new PipelinePreWarmer();
  * power preference. Setting `powerPreference` on Windows produces a driver
  * warning, so it is only applied on other platforms.
  */
-function resolveAdapterOptions(): GPURequestAdapterOptions {
+export function resolveAdapterOptions(): GPURequestAdapterOptions {
   const resolved: GPURequestAdapterOptions = {};
   if (!navigator.platform.startsWith('Win')) {
     resolved.powerPreference = 'high-performance';
@@ -129,6 +130,7 @@ function createSharedRecord(device: GPUDevice, adapter: GPUAdapter): SharedDevic
     adapter,
     refCount: 0,
     lost: false,
+    destroyed: false,
     lostInfo: null,
     lostCallbacks: new Set(),
   };
@@ -178,10 +180,13 @@ function createLease(shared: SharedDevice): GpuDeviceLease {
       if (shared.refCount > 0) shared.refCount -= 1;
       if (shared.refCount > 0) return;
 
-      // Last lease released: destroy.
+      // Last lease released: mark destroyed before destroying so coalesced
+      // acquires never hand out a dead device.
+      shared.destroyed = true;
       if (sharedDevice === shared) {
         sharedDevice = null;
       }
+      invalidatePreWarm();
       if (!shared.lost) {
         try {
           shared.device.destroy();
@@ -229,18 +234,18 @@ function requestSharedDevice(): Promise<SharedDevice> {
 
 /** Acquire the live shared device or create one, incrementing the refCount. */
 async function getOrCreateSharedDevice(): Promise<SharedDevice> {
-  if (sharedDevice && !sharedDevice.lost) {
+  if (sharedDevice && !sharedDevice.lost && !sharedDevice.destroyed) {
     sharedDevice.refCount += 1;
     return sharedDevice;
   }
 
   for (let attempt = 0; attempt < MAX_DEVICE_ACQUIRE_ATTEMPTS; attempt += 1) {
     const candidate = await requestSharedDevice();
-    if (!candidate.lost) {
+    if (!candidate.lost && !candidate.destroyed) {
       candidate.refCount += 1;
       return candidate;
     }
-    // Lost between creation and hand-off: try a fresh device.
+    // Lost or destroyed between creation and hand-off: try a fresh device.
   }
 
   throw new Error(

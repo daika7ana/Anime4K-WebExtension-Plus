@@ -620,4 +620,26 @@ describe('ensureLatestConfig', () => {
     const customModes = syncStore['customModes'] as CustomMode[];
     expect(customModes[0].effects[0].params).toEqual(dogCatalog.params);
   });
+
+  it('completes local v3 → v4 migration even when _configVersion is already 4 via cross-device sync', async () => {
+    syncStore['_configVersion'] = 4;
+    syncStore['customModes'] = [];
+    localStore['preserveDetail'] = true;
+
+    await ensureLatestConfig();
+
+    expect(localStore['restorePolicy']).toBe('trailing');
+    expect(localStore['preserveDetail']).toBeUndefined();
+  });
+
+  it('initializeDefaultConfig preserves existing storage.local values when sync is empty', async () => {
+    localStore['performanceTier'] = 'ultra';
+    localStore['hasCompletedOnboarding'] = true;
+
+    await ensureLatestConfig();
+
+    expect(localStore['performanceTier']).toBe('ultra');
+    expect(localStore['hasCompletedOnboarding']).toBe(true);
+    expect(localStore['restorePolicy']).toBe('gate');
+  });
 });

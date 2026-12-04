@@ -151,6 +151,7 @@ export function createEffectCompiler(options: EffectCompilerOptions): CompileCha
 
     if (resolution.status === 'resolved') {
       const { descriptor, reference } = resolution.effect;
+      let innerPipeline: DestroyablePipeline | null = null;
       try {
         const backend = await registry.getBackendAsync(descriptor.backendId);
         const node = await backend.compileEffect(reference, {
@@ -163,6 +164,7 @@ export function createEffectCompiler(options: EffectCompilerOptions): CompileCha
           resources,
           isStale,
         });
+        innerPipeline = node.pipeline;
         const pipeline = gating && descriptor.category === 'restore'
           ? wrapGatedRestore(node.pipeline, { device, inputTexture, gating })
           : node.pipeline;
@@ -173,6 +175,9 @@ export function createEffectCompiler(options: EffectCompilerOptions): CompileCha
           postDimensions: node.outputDimensions,
         };
       } catch (error) {
+        if (innerPipeline) {
+          try { innerPipeline.dispose?.(); } catch { /* ignore */ }
+        }
         logging.registryFailure(effect, descriptor.backendId, error);
         return null;
       }

@@ -151,6 +151,26 @@ describe('referenceColorAdjust', () => {
     }
   });
 
+  it('does not invert vibrance sign when saturation > 1 pushes chroma above 1', () => {
+    const input = buildRgba([[160, 100, 80]]);
+    const satOnly = referenceColorAdjust(input, 1, 1, withParams({ saturation: 2, vibrance: 0 }));
+    const satAndPosVibrance = referenceColorAdjust(
+      input,
+      1,
+      1,
+      withParams({ saturation: 2, vibrance: 0.5 }),
+    );
+    const satAndNegVibrance = referenceColorAdjust(
+      input,
+      1,
+      1,
+      withParams({ saturation: 2, vibrance: -0.5 }),
+    );
+
+    expect(satAndPosVibrance[0]).toBeGreaterThanOrEqual(satOnly[0]);
+    expect(satAndNegVibrance[0]).toBeLessThanOrEqual(satOnly[0]);
+  });
+
   it('rejects invalid dimensions and mismatched input length', () => {
     expect(() => referenceColorAdjust(new Uint8Array(0), 0, 1, NEUTRAL)).toThrow(/dimensions/);
     expect(() => referenceColorAdjust(new Uint8Array(4), 2, 2, NEUTRAL)).toThrow(/input length/);

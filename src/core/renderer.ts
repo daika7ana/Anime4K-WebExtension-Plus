@@ -7,7 +7,7 @@ import type { GpuDeviceLease } from '@core/gpu/gpu-device-manager';
 import { gpuResourceCache } from '@core/gpu/gpu-resource-cache';
 import { GpuTimestampProfiler, type ProfilerSnapshot } from '@core/gpu/gpu-timestamp-profiler';
 import { buildEffectPipelines, paramsEqual } from '@core/gpu/pipeline-builder';
-import { destroyPipelines } from '@core/gpu/effect-chain-compiler';
+import { disposePipelines } from '@core/gpu/effect-chain-compiler';
 import { DEFAULT_RESTORE_POLICY } from '@core/gpu/effect-chain';
 import fullscreenTexturedQuadWGSL from '@shaders/fullscreen-textured-quad.wgsl';
 import sampleExternalTextureWGSL from '@shaders/sample-external-texture.wgsl';
@@ -80,6 +80,10 @@ export class Renderer {
   private profiler: GpuTimestampProfiler | null = null;
   /** Generation counter to prevent concurrent buildPipelines() calls from clobbering each other */
   private buildGeneration = 0;
+  /** Throttled profiler snapshot cache for HUD callbacks (250 ms cadence) */
+  private lastProfilerSnapshot: ProfilerSnapshot | null = null;
+  private lastSnapshotTime = -Infinity;
+  private static readonly SNAPSHOT_THROTTLE_MS = 250;
 
   // --- Objects for the final rendering stage ---
   private renderBindGroupLayout!: GPUBindGroupLayout;
@@ -138,11 +142,9 @@ export class Renderer {
       // this stays a no-op on unsupported hardware.
       await this.createProfiler();
 
-      // Observe loss through the lease and attempt automatic recovery.
-      this.watchDeviceLoss();
-
       // Detect whether direct texture copy from VideoFrame is supported (test on current device to avoid creating redundant devices)
       this.useImageBitmapFallback = !await this.detectVideoFrameSupport();
+      if (this.destroyed) return;
       if (this.useImageBitmapFallback) {
         console.log('[Anime4KWebExt] Renderer: Using ImageBitmap fallback for copying video frames.');
       }
@@ -158,6 +160,9 @@ export class Renderer {
         format: this.presentationFormat,
         alphaMode: 'premultiplied',
       });
+
+      // Observe loss through the lease only after context is configured.
+      this.watchDeviceLoss();
 
       // Create initial resources
       this.createResources();
@@ -188,13 +193,16 @@ export class Renderer {
    * extra fields, lease release and promise resolution stay at the call site.
    */
   private teardownGpuResources(opts: { releaseDeviceCache: boolean; closeBitmap?: boolean }): void {
+    this.buildGeneration++;
     if (this.animationFrameId !== null) {
       this.video.cancelVideoFrameCallback(this.animationFrameId);
       this.animationFrameId = null;
     }
     this.profiler?.destroy();
     this.profiler = null;
-    this.pipelines.forEach((pipeline) => pipeline.destroy?.());
+    this.lastProfilerSnapshot = null;
+    this.lastSnapshotTime = -Infinity;
+    disposePipelines(this.pipelines);
     this.pipelines = [];
     this.pipelineLabels = [];
     if (opts.closeBitmap) {
@@ -340,14 +348,14 @@ export class Renderer {
         oldPipelines, // Pass captured reference, not this.pipelines
         preWarmer: GPUDeviceManager.getPreWarmer(),
         onProgress: this.onProgress,
-        isStale: () => this.buildGeneration !== generation,
+        isStale: () => this.destroyed || this.buildGeneration !== generation,
         restorePolicy: this.restorePolicy,
         labels, // Out-param filled with one label per built pipeline, in encode order
       });
-      if (this.buildGeneration !== generation) {
-        // Superseded: never apply the result, and destroy it (it owns output
-        // textures). The winning invocation owns `this.pipelines` now.
-        destroyPipelines(pipelines);
+      if (this.destroyed || this.buildGeneration !== generation) {
+        // Superseded or destroyed: never apply the result, and destroy it (it
+        // owns output textures).
+        disposePipelines(pipelines);
         return false;
       }
       this.pipelines = pipelines;
@@ -355,6 +363,8 @@ export class Renderer {
       // The effect chain changed, so previously accumulated per-label timings
       // no longer map to the current pipelines.
       this.profiler?.reset();
+      this.lastProfilerSnapshot = null;
+      this.lastSnapshotTime = -Infinity;
       return true;
     } finally {
       // Only the current (winning) generation may clear the busy flag. A losing
@@ -371,25 +381,28 @@ export class Renderer {
    * Reuses the already-created device to avoid creating redundant GPU adapters/devices.
    */
   private async detectVideoFrameSupport(): Promise<boolean> {
+    let frame: VideoFrame | null = null;
+    let testTexture: GPUTexture | null = null;
     try {
       const offscreenCanvas = new OffscreenCanvas(1, 1);
       const ctx = offscreenCanvas.getContext('2d');
       if (!ctx) return false;
       ctx.fillRect(0, 0, 1, 1);
-      const frame = new VideoFrame(offscreenCanvas, { timestamp: 0 });
-      const testTexture = this.device.createTexture({
+      frame = new VideoFrame(offscreenCanvas, { timestamp: 0 });
+      testTexture = this.device.createTexture({
         size: [1, 1],
         format: 'rgba8unorm',
         usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
       });
       this.device.queue.copyExternalImageToTexture({ source: frame }, { texture: testTexture }, [1, 1]);
-      frame.close();
-      testTexture.destroy();
       console.log('[Anime4KWebExt] VideoFrame as texture source is SUPPORTED.');
       return true;
     } catch {
       console.log('[Anime4KWebExt] VideoFrame as texture source is NOT SUPPORTED, using ImageBitmap fallback.');
       return false;
+    } finally {
+      frame?.close();
+      testTexture?.destroy();
     }
   }
 
@@ -486,7 +499,10 @@ export class Renderer {
         return false; // Video not ready, skip this frame
       }
 
-      // Check if resolution has changed
+      // Check if resolution has changed (skip zero-dimension transient states)
+      if (this.video.videoWidth <= 0 || this.video.videoHeight <= 0) {
+        return false;
+      }
       if (this.video.videoWidth !== this.videoFrameTexture.width || this.video.videoHeight !== this.videoFrameTexture.height) {
         console.log(`[Anime4KWebExt] Resolution changed: ${this.videoFrameTexture.width}x${this.videoFrameTexture.height} -> ${this.video.videoWidth}x${this.video.videoHeight}`);
         this.handleSourceResize();
@@ -501,9 +517,21 @@ export class Renderer {
           this.pendingBitmap.close();
           this.pendingBitmap = null;
         }
-        this.pendingBitmap = await createImageBitmap(this.video);
+        const bitmap = await createImageBitmap(this.video);
+        if (
+          this.destroyed
+          || this.isRecovering
+          || this.rebuilding
+          || this.resizing
+          || this.pipelines.length === 0
+          || !this.videoFrameTexture
+        ) {
+          bitmap.close();
+          return false;
+        }
+        this.pendingBitmap = bitmap;
         this.device.queue.copyExternalImageToTexture(
-          { source: this.pendingBitmap },
+          { source: bitmap },
           { texture: this.videoFrameTexture },
           [this.video.videoWidth, this.video.videoHeight]
         );
@@ -565,24 +593,42 @@ export class Renderer {
 
 
 
-      const commandEncoder = this.device.createCommandEncoder();
+      const pipelines = this.pipelines;
+      const pipelineLabels = this.pipelineLabels;
+      const renderBindGroup = this.renderBindGroup;
+      const device = this.device;
+
+      const commandEncoder = device.createCommandEncoder();
       const rec = this.profiler?.beginFrame(commandEncoder) ?? null;
-      // A chain may run the same effect several times (e.g. CNNUL appears three
-      // times in A+A/ultra). The profiler aggregates CPU/GPU stats by label, so
-      // identical labels would collapse every duplicate pass into a single HUD
-      // row and hide the real chain. Disambiguate occurrences here so each pass
-      // is measured and reported separately.
-      const labelCounts = this.labelCounts;
-      labelCounts.clear();
-      for (let i = 0; i < this.pipelines.length; i++) {
-        const baseLabel = this.pipelineLabels[i] ?? `pass ${i + 1}`;
-        const occurrence = (labelCounts.get(baseLabel) ?? 0) + 1;
-        labelCounts.set(baseLabel, occurrence);
-        const label = occurrence === 1 ? baseLabel : `${baseLabel} #${occurrence}`;
-        const t0 = performance.now();
-        await this.pipelines[i].pass(commandEncoder);
-        rec?.recordCpu(label, performance.now() - t0);
-        rec?.mark(label);
+      if (rec) {
+        // A chain may run the same effect several times (e.g. CNNUL appears three
+        // times in A+A/ultra). The profiler aggregates CPU/GPU stats by label, so
+        // identical labels would collapse every duplicate pass into a single HUD
+        // row and hide the real chain. Disambiguate occurrences here so each pass
+        // is measured and reported separately.
+        const labelCounts = this.labelCounts;
+        labelCounts.clear();
+        for (let i = 0; i < pipelines.length; i++) {
+          const baseLabel = pipelineLabels[i] ?? `pass ${i + 1}`;
+          const occurrence = (labelCounts.get(baseLabel) ?? 0) + 1;
+          labelCounts.set(baseLabel, occurrence);
+          const label = occurrence === 1 ? baseLabel : `${baseLabel} #${occurrence}`;
+          const t0 = performance.now();
+          await pipelines[i].pass(commandEncoder);
+          if (this.destroyed || this.pipelines !== pipelines || this.device !== device) {
+            this.profiler?.abortFrame();
+            return false;
+          }
+          rec.recordCpu(label, performance.now() - t0);
+          rec.mark(label);
+        }
+      } else {
+        for (let i = 0; i < pipelines.length; i++) {
+          await pipelines[i].pass(commandEncoder);
+          if (this.destroyed || this.pipelines !== pipelines || this.device !== device) {
+            return false;
+          }
+        }
       }
       const passEncoder = commandEncoder.beginRenderPass({
         colorAttachments: [{
@@ -594,15 +640,24 @@ export class Renderer {
         timestampWrites: rec?.writesFor('blit'),
       });
       passEncoder.setPipeline(this.renderPipeline);
-      passEncoder.setBindGroup(0, this.renderBindGroup);
+      passEncoder.setBindGroup(0, renderBindGroup);
       passEncoder.draw(6);
       passEncoder.end();
       this.profiler?.endFrame(commandEncoder);
-      this.device.queue.submit([commandEncoder.finish()]);
+      device.queue.submit([commandEncoder.finish()]);
       this.profiler?.afterSubmit();
 
-      const frameTime = performance.now() - frameStartTime;
-      this.onFrameRendered?.(frameTime, this.profiler?.snapshot() ?? null, this.pipelineLabels.length);
+      const now = performance.now();
+      const frameTime = now - frameStartTime;
+      if (this.profiler && now - this.lastSnapshotTime >= Renderer.SNAPSHOT_THROTTLE_MS) {
+        this.lastSnapshotTime = now;
+        this.lastProfilerSnapshot = this.profiler.snapshot();
+      }
+      this.onFrameRendered?.(
+        frameTime,
+        this.profiler ? this.lastProfilerSnapshot : null,
+        pipelineLabels.length,
+      );
       return true; // Successfully rendered
 
     } catch (error) {
@@ -652,9 +707,16 @@ export class Renderer {
    * If unsuccessful (e.g., video is paused), reschedules itself.
    */
   private renderFirstFrameAndStartLoop = async (): Promise<void> => {
-    if (this.destroyed) return;
+    this.animationFrameId = null;
+    if (this.destroyed || this.frameInFlight) return;
 
-    const rendered = await this.processFrame();
+    this.frameInFlight = true;
+    let rendered: boolean;
+    try {
+      rendered = await this.processFrame();
+    } finally {
+      this.frameInFlight = false;
+    }
     // The renderer may have been destroyed while the frame was in flight (e.g.
     // the video element was replaced during initialization). Never surface
     // callbacks or errors, or schedule further work, after teardown.
@@ -697,6 +759,7 @@ export class Renderer {
    * Uses the frameInFlight guard to prevent overlapping frame processing and avoid cascading frame drops.
    */
   private renderLoop = async (): Promise<void> => {
+    this.animationFrameId = null;
     if (this.destroyed) return;
 
     // Prevent overlap: if the previous frame is still processing, skip the current frame
@@ -749,7 +812,8 @@ export class Renderer {
    * Guarded against concurrent calls with a resizing flag.
    */
   public async handleSourceResize(): Promise<void> {
-    if (this.destroyed || this.resizing) return; // Prevent concurrent resizes
+    if (this.destroyed || this.resizing || this.isRecovering) return; // Prevent concurrent resizes
+    if (this.video.videoWidth <= 0 || this.video.videoHeight <= 0) return;
     this.resizing = true;
     try {
       console.log('[Anime4KWebExt] Resizing renderer due to video source dimension change...');
@@ -774,8 +838,23 @@ export class Renderer {
    * Uses shallow params comparison instead of JSON.stringify.
    * @param options Object containing new effects and target dimensions
    */
+  public async setEnableGpuTimings(enabled: boolean): Promise<void> {
+    if (this.destroyed || this.enableGpuTimings === enabled) return;
+    this.enableGpuTimings = enabled;
+    this.lastProfilerSnapshot = null;
+    this.lastSnapshotTime = -Infinity;
+    if (!enabled) {
+      this.profiler?.destroy();
+      this.profiler = null;
+      return;
+    }
+    if (this.device && !this.profiler) {
+      await this.createProfiler();
+    }
+  }
+
   public async updateConfiguration(options: { effects: EnhancementEffect[], targetDimensions: Dimensions, restorePolicy?: RestorePolicy }): Promise<void> {
-    if (this.destroyed) return;
+    if (this.destroyed || this.isRecovering) return;
 
     const { effects, targetDimensions } = options;
 
@@ -841,7 +920,11 @@ export class Renderer {
 
     // Update the video reference first to ensure subsequent resize operations use the correct video element
     this.video = newVideo;
-    if (newVideo.videoWidth !== this.videoFrameTexture.width || newVideo.videoHeight !== this.videoFrameTexture.height) {
+    if (
+      newVideo.videoWidth > 0
+      && newVideo.videoHeight > 0
+      && (newVideo.videoWidth !== this.videoFrameTexture.width || newVideo.videoHeight !== this.videoFrameTexture.height)
+    ) {
       console.log('[Anime4KWebExt] Video dimensions changed on reattach. Updating renderer.');
       await this.handleSourceResize();
     }
@@ -897,7 +980,7 @@ export class Renderer {
 
     try {
       // Stop the current render loop
-      if (this.animationFrameId) {
+      if (this.animationFrameId !== null) {
         this.video.cancelVideoFrameCallback(this.animationFrameId);
         this.animationFrameId = null;
       }
@@ -954,9 +1037,13 @@ export class Renderer {
 
       // Rebuild resources and pipelines
       this.createResources();
-      await this.buildPipelines();
+      const built = await this.buildPipelines();
       if (this.destroyed) {
         this.abortRecovery();
+        return;
+      }
+      if (!built) {
+        this.isRecovering = false;
         return;
       }
       await this.createRenderPipeline();

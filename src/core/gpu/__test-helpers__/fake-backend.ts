@@ -37,7 +37,7 @@ function makeEffectClass(effectName: string) {
     pass() { return Promise.resolve(); }
     getOutputTexture() { return this.descriptor.inputTexture; }
     updateParam(key: string, value: any) { this.paramUpdates.push([key, value]); }
-    destroy() {}
+    dispose() {}
   };
 }
 
@@ -63,7 +63,7 @@ function makeApplyClass() {
     pass() { return Promise.resolve(); }
     getOutputTexture() { return this.outputTexture; }
     updateParam() {}
-    destroy() {}
+    dispose() {}
   };
 }
 

@@ -15,15 +15,51 @@ export class OverlayManager {
   private hideButtonTimeout?: number;
 
   private boundUpdatePosition: () => void;
+  private boundScrollUpdate: (event: Event) => void;
   private boundHandleFullscreenChange: () => void;
 
   private resizeObserver: ResizeObserver;
   private mutationObserver: MutationObserver;
   private updatePositionRafId: number | null = null;
   private isFirstPositionUpdate = true;
+  private detached = false;
 
   // Attribute name used to identify overlay host elements
   private static readonly HOST_MARKER_ATTR = 'data-anime4k-overlay-host';
+  private static readonly liveHosts = new WeakSet<Element>();
+
+  /** Walk DOM and ShadowRoot boundaries to test whether `container` contains `node`. */
+  private static isContainedBy(container: Element, node: Node): boolean {
+    let cur: Node | null = node;
+    while (cur) {
+      if (cur === container) return true;
+      if (cur.parentNode) {
+        cur = cur.parentNode;
+      } else {
+        const root = cur.getRootNode();
+        cur = root instanceof ShadowRoot ? root.host : null;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Write only the inline style properties whose value differs. Compares against
+   * the element's live inline style (cheap, no layout) rather than a side cache,
+   * so a recreated canvas or externally reset style can never be skipped.
+   */
+  private static applyChangedStyles(
+    style: CSSStyleDeclaration,
+    next: Record<string, string>,
+  ): void {
+    const live = style as unknown as Record<string, string>;
+    for (const key of Object.keys(next)) {
+      const value = next[key];
+      if (live[key] !== value) {
+        live[key] = value;
+      }
+    }
+  }
 
   /**
    * Creates and returns an OverlayManager instance.
@@ -31,20 +67,18 @@ export class OverlayManager {
    * @param video The target video element
    */
   public static create(video: HTMLVideoElement): OverlayManager {
-    // Defensive check: clean up leftover hosts from an older build that sat
-    // next to the video. Skip when the parent is <body>: hosts live there now,
-    // so every sibling would be another video's live overlay.
+    // Defensive check: clean up leftover orphaned hosts (never remove another live
+    // video's host).
     const parent = video.parentElement;
     if (parent && parent !== document.body) {
       const existingHosts = parent.querySelectorAll(`[${OverlayManager.HOST_MARKER_ATTR}]`);
       existingHosts.forEach(host => {
-        console.warn('[Anime4KWebExt] Detected orphaned overlay host, removing:', host);
-        host.remove();
+        if (!OverlayManager.liveHosts.has(host)) {
+          console.warn('[Anime4KWebExt] Detected orphaned overlay host, removing:', host);
+          host.remove();
+        }
       });
     }
-    // No body-wide sweep: hosts live on body now, so it would delete the
-    // overlays of other enhanced videos on the same page. Teardown paths
-    // (detach/destroy) already remove their own host.
 
     return new OverlayManager(video);
   }
@@ -55,6 +89,7 @@ export class OverlayManager {
     // 1. Create Host element and attach it to body (viewport-anchored)
     this.host = document.createElement('div');
     this.host.setAttribute(OverlayManager.HOST_MARKER_ATTR, ''); // Add marker attribute for defensive checks
+    OverlayManager.liveHosts.add(this.host);
     this.host.style.position = 'absolute';
     this.host.style.pointerEvents = 'none'; // Don't intercept events by default
     this.host.style.zIndex = '2147483646'; // Slightly lower than the button
@@ -81,9 +116,10 @@ export class OverlayManager {
     // Global listeners: the host is body-attached, so track viewport and
     // fullscreen changes. All of them re-position through the rAF debounce.
     this.boundUpdatePosition = this.scheduleUpdatePosition.bind(this);
+    this.boundScrollUpdate = this.handleScroll.bind(this);
     this.boundHandleFullscreenChange = this.handleFullscreenChange.bind(this);
     window.addEventListener('resize', this.boundUpdatePosition);
-    window.addEventListener('scroll', this.boundUpdatePosition, true);
+    window.addEventListener('scroll', this.boundScrollUpdate, { capture: true, passive: true });
     document.addEventListener('fullscreenchange', this.boundHandleFullscreenChange);
 
     // Execute immediately to determine initial position
@@ -102,41 +138,73 @@ export class OverlayManager {
     });
   }
 
-  /**
-   * Uniformly update Host and Canvas positions
-   */
-  private updatePosition(): void {
-    // Hide overlay when the video or the host itself left the DOM
-    if (!this.host.isConnected || !this.video.isConnected || (this.video.offsetWidth === 0 && this.video.offsetHeight === 0)) {
-      this.host.style.display = 'none';
+  private handleScroll(event: Event): void {
+    const target = event.target;
+    if (
+      target instanceof Element
+      && !OverlayManager.isContainedBy(target, this.video)
+    ) {
       return;
     }
-    this.host.style.display = ''; // Ensure visible
+    this.scheduleUpdatePosition();
+  }
+
+  /**
+   * Uniformly update Host and Canvas positions (reads batched before writes)
+   */
+  private updatePosition(): void {
+    // --- Batch all DOM reads first ---
+    const hostConnected = this.host.isConnected;
+    const videoConnected = this.video.isConnected;
+    const offsetWidth = this.video.offsetWidth;
+    const offsetHeight = this.video.offsetHeight;
+
+    if (!hostConnected || !videoConnected || (offsetWidth === 0 && offsetHeight === 0)) {
+      if (this.host.style.display !== 'none') {
+        this.host.style.display = 'none';
+      }
+      return;
+    }
 
     const videoStyle = window.getComputedStyle(this.video);
-
-    // Host is body-attached: use getBoundingClientRect for viewport-relative position
     const rect = this.video.getBoundingClientRect();
+    const fullscreenElement = document.fullscreenElement;
+    const insideFullscreenContainer =
+      fullscreenElement !== null
+      && fullscreenElement !== this.video
+      && this.host.parentElement === fullscreenElement;
+    const containerRect = insideFullscreenContainer
+      ? fullscreenElement.getBoundingClientRect()
+      : null;
+
+    const offsetTop = this.canvas ? this.video.offsetTop : 0;
+    const offsetLeft = this.canvas ? this.video.offsetLeft : 0;
+
+    // --- Apply DOM writes ---
+    if (this.host.style.display !== '') {
+      this.host.style.display = '';
+    }
+
+    // getBoundingClientRect() already includes CSS transforms on the video,
+    // so do NOT copy videoStyle.transform onto hostStyles.
     const hostStyles: Record<string, string> = {
-      top: `${rect.top + window.scrollY}px`,
-      left: `${rect.left + window.scrollX}px`,
+      top: containerRect
+        ? `${rect.top - containerRect.top}px`
+        : `${rect.top + window.scrollY}px`,
+      left: containerRect
+        ? `${rect.left - containerRect.left}px`
+        : `${rect.left + window.scrollX}px`,
       width: `${rect.width}px`,
       height: `${rect.height}px`,
-      transform: videoStyle.transform,
-      transformOrigin: videoStyle.transformOrigin,
     };
+    OverlayManager.applyChangedStyles(this.host.style, hostStyles);
 
-    // Update Host
-    Object.assign(this.host.style, hostStyles);
-
-    // If Canvas exists, update it synchronously
     if (this.canvas) {
-      // Canvas is always a sibling of the video, so its positioning remains the same
-      Object.assign(this.canvas.style, {
-        top: `${this.video.offsetTop}px`,
-        left: `${this.video.offsetLeft}px`,
-        width: `${this.video.offsetWidth}px`,
-        height: `${this.video.offsetHeight}px`,
+      OverlayManager.applyChangedStyles(this.canvas.style, {
+        top: `${offsetTop}px`,
+        left: `${offsetLeft}px`,
+        width: `${offsetWidth}px`,
+        height: `${offsetHeight}px`,
         transform: videoStyle.transform,
         transformOrigin: videoStyle.transformOrigin,
         position: 'absolute',
@@ -156,16 +224,24 @@ export class OverlayManager {
     }
   }
 
-  private handleFullscreenChange(): void {
+  private getPreferredHostParent(): HTMLElement {
     const fullscreenElement = document.fullscreenElement;
-    // When video enters fullscreen, move Host into the fullscreen element to ensure it's visible
-    if (fullscreenElement && fullscreenElement.contains(this.video)) {
-      fullscreenElement.appendChild(this.host);
-    } else if (this.host.parentElement !== document.body) {
-      // When exiting fullscreen, move Host back to body
-      document.body.appendChild(this.host);
+    if (
+      fullscreenElement instanceof HTMLElement
+      && fullscreenElement !== this.video
+      && OverlayManager.isContainedBy(fullscreenElement, this.video)
+    ) {
+      return fullscreenElement;
     }
-    // Update position after the DOM structure change
+    return document.body;
+  }
+
+  private handleFullscreenChange(): void {
+    if (this.detached) return;
+    const targetParent = this.getPreferredHostParent();
+    if (this.host.parentElement !== targetParent) {
+      targetParent.appendChild(this.host);
+    }
     this.scheduleUpdatePosition();
   }
 
@@ -230,6 +306,7 @@ export class OverlayManager {
    * This prevents the issue of multiple overlays caused by residual hosts under the body strategy.
    */
   public detach(): void {
+    this.detached = true;
     this.host.remove();
     if (this.canvas) {
       this.canvas.remove();
@@ -245,16 +322,20 @@ export class OverlayManager {
    * @param newVideo The new video element
    */
   public reattach(newVideo: HTMLVideoElement): void {
+    this.detached = false;
     this.resizeObserver.disconnect();
     this.mutationObserver.disconnect();
 
     this.video = newVideo;
 
-    // Re-insert host into the DOM (removed during detach)
-    document.body.appendChild(this.host);
+    // Re-insert host into the DOM (respecting fullscreen if active)
+    this.getPreferredHostParent().appendChild(this.host);
 
     if (this.canvas) {
       newVideo.parentElement?.insertBefore(this.canvas, this.video);
+      if (this.canvas.style.visibility === 'visible') {
+        newVideo.style.opacity = '0';
+      }
     }
 
     this.resizeObserver.observe(newVideo);
@@ -270,6 +351,8 @@ export class OverlayManager {
    * Destroy instance and clean up all resources.
    */
   public destroy(): void {
+    this.detached = true;
+    OverlayManager.liveHosts.delete(this.host);
     this.resizeObserver.disconnect();
     this.mutationObserver.disconnect();
     if (this.updatePositionRafId !== null) {
@@ -279,9 +362,9 @@ export class OverlayManager {
     this.host.remove();
     this.hideCanvas();
 
-    // Global listeners are always registered (host is body-attached)
+    // Global listeners: the host is body-attached
     window.removeEventListener('resize', this.boundUpdatePosition);
-    window.removeEventListener('scroll', this.boundUpdatePosition, true);
+    window.removeEventListener('scroll', this.boundScrollUpdate, true);
     document.removeEventListener('fullscreenchange', this.boundHandleFullscreenChange);
 
     if (this.hideButtonTimeout) {

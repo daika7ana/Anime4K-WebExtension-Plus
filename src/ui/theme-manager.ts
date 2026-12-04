@@ -6,6 +6,7 @@
 type ThemeMode = 'light' | 'dark' | 'auto';
 
 let currentTheme: ThemeMode = 'auto';
+let themeGeneration = 0;
 
 /**
  * Apply theme to the DOM
@@ -34,9 +35,10 @@ function applyTheme(): void {
  * Load theme settings from storage
  */
 async function loadTheme(): Promise<void> {
+  const gen = themeGeneration;
   try {
     const result = await chrome.storage.sync.get(['theme']);
-    if (result.theme && ['light', 'dark', 'auto'].includes(result.theme)) {
+    if (gen === themeGeneration && result.theme && ['light', 'dark', 'auto'].includes(result.theme)) {
       currentTheme = result.theme as ThemeMode;
     }
     applyTheme();
@@ -73,6 +75,7 @@ function setupSystemThemeListener(): void {
  * Set the theme mode
  */
 function setTheme(theme: ThemeMode): void {
+  themeGeneration++;
   currentTheme = theme;
   applyTheme();
   saveTheme();
@@ -95,6 +98,16 @@ let initPromise: Promise<void> | null = null;
 function initTheme(): Promise<void> {
   if (!initPromise) {
     setupSystemThemeListener();
+    chrome.storage?.onChanged?.addListener((changes, areaName) => {
+      if (areaName === 'sync' && 'theme' in changes) {
+        const next = changes.theme.newValue;
+        if (next === 'light' || next === 'dark' || next === 'auto') {
+          themeGeneration++;
+          currentTheme = next;
+          applyTheme();
+        }
+      }
+    });
     initPromise = loadTheme();
   }
   return initPromise;

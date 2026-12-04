@@ -9,11 +9,11 @@ interface StashedEnhancer {
 const stash = new Map<string, StashedEnhancer>();
 const STASH_TTL = 2000;
 
-export function stashEnhancer(enhancer: VideoEnhancer): void {
+export function stashEnhancer(enhancer: VideoEnhancer): boolean {
   const video = enhancer.getVideoElement();
   // Use currentSrc (which resolves <source> children) with src as fallback
   const videoSrc = video.currentSrc || video.src;
-  if (!videoSrc) return;
+  if (!videoSrc) return false;
 
   console.log(`[Anime4KWebExt] Stashing enhancer for video src: ${videoSrc}`);
   enhancer.detach();
@@ -39,6 +39,7 @@ export function stashEnhancer(enhancer: VideoEnhancer): void {
     enhancer,
     cleanupTimer,
   });
+  return true;
 }
 
 export function findAndUnstashEnhancer(video: HTMLVideoElement): VideoEnhancer | null {

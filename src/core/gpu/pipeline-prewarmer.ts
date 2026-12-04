@@ -64,7 +64,7 @@ function shouldSkip(target: PreWarmTarget): boolean {
 }
 
 export class PipelinePreWarmer {
-  private warmedSignatures: Set<string> = new Set();
+  private warmedTargets: Set<string> = new Set();
   private currentWarmId: symbol = Symbol('initial');
 
   /**
@@ -81,10 +81,19 @@ export class PipelinePreWarmer {
     targets: readonly PreWarmTarget[],
     compileDummy: CompileDummy,
   ): Promise<void> {
-    // Deduplicate: only warm if the engine-identity chain has changed. Params are
-    // deliberately ignored — construction defaults are what gets compiled.
-    const signature = JSON.stringify(targets.map(targetIdentity));
-    if (this.warmedSignatures.has(signature)) return;
+    // Deduplicate per individual target identity so overlapping chains
+    // (e.g. CNNUL x3 in A+A/ultra, or switching between modes) never re-warm
+    // effects whose shaders are already cached on this device.
+    const pendingTargets: PreWarmTarget[] = [];
+    const seenInBatch = new Set<string>();
+    for (const target of targets) {
+      if (shouldSkip(target)) continue;
+      const id = targetIdentity(target);
+      if (this.warmedTargets.has(id) || seenInBatch.has(id)) continue;
+      seenInBatch.add(id);
+      pendingTargets.push(target);
+    }
+    if (pendingTargets.length === 0) return;
 
     // Cancel any in-progress warm
     const warmId = Symbol('warm');
@@ -106,23 +115,19 @@ export class PipelinePreWarmer {
       // Construct each pipeline with the dummy texture.
       // Each constructor calls createComputePipeline() internally,
       // which triggers shader compilation and caching in the driver.
-      for (const target of targets) {
+      const newlyWarmed: string[] = [];
+      for (const target of pendingTargets) {
         // Check if this warm was superseded
         if (this.currentWarmId !== warmId) return; // finally handles cleanup
-
-        // Engine payloads are not pre-warmed (skip fetching/decoding assets).
-        if (shouldSkip(target)) {
-          await yieldToMain();
-          continue;
-        }
 
         try {
           const dummyPipeline = await compileDummy(target.ref, device, dummyTexture);
 
           if (dummyPipeline) {
-            // Destroy the dummy pipeline to free GPU memory.
+            // Dispose the dummy pipeline to free GPU memory.
             // The compiled shaders remain cached in the driver.
-            this.safeDestroy(dummyPipeline);
+            this.safeDispose(dummyPipeline);
+            newlyWarmed.push(targetIdentity(target));
           }
         } catch (e) {
           console.warn(`[PipelinePreWarmer] Failed to pre-warm ${target.ref.key}:`, e);
@@ -132,8 +137,11 @@ export class PipelinePreWarmer {
         await yieldToMain();
       }
 
-      this.warmedSignatures.add(signature);
-      console.log(`[PipelinePreWarmer] Pre-warm complete for: ${signature}`);
+      if (this.currentWarmId !== warmId) return;
+      for (const id of newlyWarmed) {
+        this.warmedTargets.add(id);
+      }
+      console.log(`[PipelinePreWarmer] Pre-warm complete for: ${newlyWarmed.join(', ')}`);
     } catch (e) {
       console.warn('[PipelinePreWarmer] Pre-warm failed:', e);
     } finally {
@@ -145,11 +153,11 @@ export class PipelinePreWarmer {
    * Invalidate the warm cache (e.g., when device is lost/recreated).
    */
   invalidate(): void {
-    this.warmedSignatures.clear();
+    this.warmedTargets.clear();
     this.currentWarmId = Symbol('invalidated');
   }
 
-  private safeDestroy(pipeline: unknown, seen?: WeakSet<object>): void {
+  private safeDispose(pipeline: unknown, seen?: WeakSet<object>): void {
     if (!pipeline || typeof pipeline !== 'object') return;
     const seenSet = seen ?? new WeakSet<object>();
     if (seenSet.has(pipeline)) return;
@@ -157,17 +165,14 @@ export class PipelinePreWarmer {
 
     try {
       const p = pipeline as DisposablePipeline;
-      // Destroy children first to avoid double-destroy
+      // Dispose children first to avoid double-dispose
       if (Array.isArray(p.pipelines)) {
         for (const sub of p.pipelines) {
-          this.safeDestroy(sub, seenSet);
+          this.safeDispose(sub, seenSet);
         }
       }
-      if (typeof p.destroy === 'function') {
-        p.destroy();
-      }
-      if (p.outputTexture?.destroy) {
-        p.outputTexture.destroy();
+      if (typeof p.dispose === 'function') {
+        p.dispose();
       }
     } catch {
       // Best-effort cleanup

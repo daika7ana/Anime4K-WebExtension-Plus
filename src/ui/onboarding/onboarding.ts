@@ -13,6 +13,7 @@ let selectedTier: PerformanceTier = 'balanced';
 let benchmarkResult: GPUBenchmarkResult | null = null;
 
 document.addEventListener('DOMContentLoaded', async () => {
+    document.documentElement.setAttribute('lang', t('@@ui_locale', 'en').replace(/_/g, '-'));
     themeManager.initTheme();
 
     // Apply internationalization
@@ -52,22 +53,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         progressContainer.style.display = 'block';
 
         try {
-            benchmarkResult = await runGPUBenchmark((progress: BenchmarkProgress) =>
+            const result = await runGPUBenchmark((progress: BenchmarkProgress) =>
                 renderBenchmarkProgress(progress, progressFill, progressText),
             );
 
             // A partial run leaves unmeasured tiers at Infinity and would fail
             // validation on read; fall into the existing failure path instead.
-            if (!isBenchmarkResultComplete(benchmarkResult)) {
+            if (!isBenchmarkResultComplete(result)) {
                 throw new Error('Benchmark did not complete all tiers');
             }
 
-            selectedTier = benchmarkResult.tier;
+            benchmarkResult = result;
+            selectedTier = result.tier;
 
             // Save results
             await saveLocalSettings({
                 performanceTier: selectedTier,
-                gpuBenchmarkResult: benchmarkResult,
+                gpuBenchmarkResult: result,
             });
 
             // Update result display
@@ -77,10 +79,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             goToStep(2);
         } catch (error) {
             console.error('Benchmark failed:', error);
+            benchmarkResult = null;
             progressText.textContent = t('testFailedDefault', 'Test failed. Using default settings.');
             selectedTier = 'balanced';
 
-            await saveLocalSettings({ performanceTier: selectedTier });
+            try {
+                await saveLocalSettings({ performanceTier: selectedTier });
+            } catch (saveErr) {
+                console.warn('Failed to save fallback tier:', saveErr);
+            }
 
             setTimeout(() => goToStep(2), 2000);
         }
@@ -89,7 +96,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Skip test
     skipTestBtn.addEventListener('click', async () => {
         selectedTier = 'balanced';
-        await saveLocalSettings({ performanceTier: selectedTier });
+        try {
+            await saveLocalSettings({ performanceTier: selectedTier });
+        } catch (err) {
+            console.warn('Failed to save default tier:', err);
+        }
         goToStep(2);
     });
 
@@ -104,12 +115,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Confirm tier
     confirmTierBtn.addEventListener('click', async () => {
-        await saveLocalSettings({
-            performanceTier: selectedTier,
-            hasCompletedOnboarding: true,
-        });
-        // Notify all renderers to update
-        sendMessage({ type: 'SETTINGS_UPDATED' });
+        try {
+            await saveLocalSettings({
+                performanceTier: selectedTier,
+                hasCompletedOnboarding: true,
+            });
+            // Notify all renderers to update
+            sendMessage({ type: 'SETTINGS_UPDATED' }).catch(() => { /* ignore */ });
+        } catch (err) {
+            console.error('Failed to save onboarding tier:', err);
+        }
         goToStep(3);
     });
 
@@ -190,7 +205,9 @@ function updateResultDisplay(): void {
 function updateTierButtons(): void {
     document.querySelectorAll<HTMLButtonElement>('.tier-btn').forEach(btn => {
         const tier = btn.getAttribute('data-tier');
-        btn.classList.toggle('active', tier === selectedTier);
+        const isActive = tier === selectedTier;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', String(isActive));
     });
 
     updateResultDisplay();

@@ -3,7 +3,7 @@ import './popup.css';
 import '../common-vars.css';
 import '../common/toast.css';
 import { showToast } from '../common/toast';
-import { getSettings, saveSettings, getLocalSettings, saveLocalSettings } from '../../utils/settings';
+import { getSettings, saveSettings } from '../../utils/settings';
 import { themeManager } from '../theme-manager';
 import { sendMessage } from '@utils/messaging';
 import { t, applyI18n } from '@utils/i18n';
@@ -19,8 +19,8 @@ let currentTier: PerformanceTier = 'balanced';
 document.addEventListener('DOMContentLoaded', async () => {
   themeManager.initTheme();
 
-  // Set document language
-  document.documentElement.setAttribute('lang', t('@@ui_locale', 'en'));
+  // Set document language (normalize Chrome's underscore locale to BCP 47)
+  document.documentElement.setAttribute('lang', t('@@ui_locale', 'en').replace(/_/g, '-'));
 
   // Set version info
   const versionInfo = document.getElementById('version-info');
@@ -50,7 +50,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (!modeSelect || !resolutionSelect || !saveButton || !whitelistToggle ||
     !addCurrentPageBtn || !addCurrentDomainBtn || !addParentPathBtn ||
-    !removeFromWhitelistBtn || !whitelistButtons || !openSettingsBtn) {
+    !removeFromWhitelistBtn || !whitelistButtons || !openSettingsBtn || !colorGradingToggle) {
     console.error('Required elements not found');
     return;
   }
@@ -111,20 +111,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Load settings
   let currentSettings;
-  let localSettings;
   try {
-    [currentSettings, localSettings] = await Promise.all([
-      getSettings(),
-      getLocalSettings(),
-    ]);
+    currentSettings = await getSettings();
 
-    currentTier = localSettings.performanceTier;
+    currentTier = currentSettings.performanceTier;
     initialModeId = currentSettings.selectedModeId;
     initialResolution = currentSettings.targetResolutionSetting;
-    initialTier = localSettings.performanceTier;
+    initialTier = currentSettings.performanceTier;
 
     tierControls.updateActiveTier(currentTier);
     modeControls.render(currentSettings);
+    if (!modeSelect.value && modeSelect.options.length > 0) {
+      modeSelect.value = modeSelect.options[0].value;
+    }
     resolutionSelect.value = currentSettings.targetResolutionSetting;
     modeGuidance.update();
     whitelistToggle.checked = currentSettings.whitelistEnabled;
@@ -133,13 +132,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateSaveButtonState();
 
     // Check if a custom mode is selected
-    const isCustomMode = currentSettings.selectedModeId.startsWith('custom-');
+    const isCustomMode = modeSelect.value.startsWith('custom-');
     tierControls.setDisabled(isCustomMode);
   } catch (error) {
     console.error('Error loading settings:', error);
+    const fallbackOpt = document.createElement('option');
+    fallbackOpt.value = 'builtin-mode-a';
+    fallbackOpt.textContent = 'Mode A';
+    if (modeSelect.options.length === 0) {
+      modeSelect.appendChild(fallbackOpt);
+    }
     modeSelect.value = 'builtin-mode-a';
     resolutionSelect.value = 'x2';
     whitelistToggle.checked = false;
+    initialModeId = modeSelect.value;
+    initialResolution = resolutionSelect.value;
+    initialTier = currentTier;
+    updateSaveButtonState();
   }
 
   // If the active page is already whitelisted, replace the three add buttons
@@ -166,6 +175,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   saveButton.addEventListener('click', async () => {
     const selectedModeId = modeSelect.value;
     const selectedResolution = resolutionSelect.value;
+    const selectedTier = currentTier;
 
     // Disable button during save to prevent spamming
     saveButton.disabled = true;
@@ -174,13 +184,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       const updatedSettings = {
         selectedModeId,
         targetResolutionSetting: selectedResolution,
+        performanceTier: selectedTier,
       };
       await saveSettings(updatedSettings);
 
-      // Save tier
-      await saveLocalSettings({ performanceTier: currentTier });
-
-      console.log('Settings saved:', { ...updatedSettings, performanceTier: currentTier });
+      console.log('Settings saved:', updatedSettings);
 
       // Update status badge + toast feedback
       updateStatusBadge('Applied', true);
@@ -189,7 +197,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       // Update initial values so dirty tracking reflects the new baseline
       initialModeId = selectedModeId;
       initialResolution = selectedResolution;
-      initialTier = currentTier;
+      initialTier = selectedTier;
 
       // Mode and tier are global (storage.sync), so relay through the
       // background, which forwards SETTINGS_UPDATED to every open tab.
@@ -210,11 +218,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Color Grading toggle change handler
   colorGradingToggle.addEventListener('change', async () => {
+    const nextEnabled = colorGradingToggle.checked;
     try {
       const settings = await getSettings();
-      const colorGrading = { ...settings.colorGrading, enabled: colorGradingToggle.checked };
+      const colorGrading = { ...settings.colorGrading, enabled: nextEnabled };
       await saveSettings({ colorGrading });
-      console.log('Color grading enabled:', colorGradingToggle.checked);
+      console.log('Color grading enabled:', nextEnabled);
 
       // Notify every tab via the background relay
       sendMessage({ type: 'SETTINGS_UPDATED' }).catch((error: Error) => {
@@ -222,6 +231,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     } catch (error) {
       console.error('Error saving color grading toggle:', error);
+      colorGradingToggle.checked = !nextEnabled;
+      showToast(t('saveFailed', 'Failed to save settings'), 'error');
     }
   });
 

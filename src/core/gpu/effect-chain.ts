@@ -185,7 +185,8 @@ export type RestoreSuppression = 'off' | 'gate' | 'trailing' | 'leading';
  * one by local luma. Single source of truth shared by settings and the GPU
  * layer so their defaults cannot drift.
  */
-export const DEFAULT_RESTORE_POLICY: RestoreSuppression = 'gate';
+import { DEFAULT_RESTORE_POLICY as _DEFAULT_RESTORE_POLICY } from '@/constants';
+export const DEFAULT_RESTORE_POLICY: RestoreSuppression = _DEFAULT_RESTORE_POLICY;
 
 /**
  * Result of the chain-level geometry pre-pass.

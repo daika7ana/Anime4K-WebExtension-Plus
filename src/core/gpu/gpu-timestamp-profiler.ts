@@ -220,6 +220,7 @@ export class GpuTimestampProfiler {
 
     private framesSampled = 0;
     private consecutiveFailures = 0;
+    private resetGeneration = 0;
 
     private readonly gpuStats = new Map<string, RollingStats>();
     private readonly cpuStats = new Map<string, RollingStats>();
@@ -254,6 +255,7 @@ export class GpuTimestampProfiler {
             profiler.initialize();
         } catch {
             if (profiler) {
+                profiler.destroyResources();
                 profiler.state = 'unsupported';
                 return profiler;
             }
@@ -445,12 +447,15 @@ export class GpuTimestampProfiler {
             return;
         }
 
+        const mapGeneration = this.resetGeneration;
         try {
             slot.read.mapAsync(GPUMapMode.READ).then(
-                () => this.onMapped(frame, slot.read),
+                () => this.onMapped(frame, slot.read, mapGeneration),
                 () => {
                     this.releaseSlot(frame.slot);
-                    this.noteFailure();
+                    if (mapGeneration === this.resetGeneration) {
+                        this.noteFailure();
+                    }
                 },
             );
         } catch {
@@ -526,6 +531,7 @@ export class GpuTimestampProfiler {
         // would strand it as permanently busy and silently stop profiling after
         // ringSize such resets. abortFrame() releases the slot and clears both
         // frame records; it is a no-op when nothing is in flight.
+        this.resetGeneration++;
         this.abortFrame();
         this.gpuStats.clear();
         this.cpuStats.clear();
@@ -542,6 +548,7 @@ export class GpuTimestampProfiler {
      */
     destroy(): void {
         if (this.state === 'destroyed') return;
+        this.resetGeneration++;
         this.state = 'destroyed';
         this.currentFrame = null;
         this.submittedFrame = null;
@@ -574,18 +581,29 @@ export class GpuTimestampProfiler {
      */
     private createReadSlots(queriesPerFrame: number): ReadbackSlot[] {
         const byteSize = 8 * queriesPerFrame;
-        return Array.from({ length: this.ringSize }, (_, index) => ({
-            resolve: this.device.createBuffer({
-                size: byteSize,
-                usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
-                label: `anime4k-timestamp-resolve-${index}`,
-            }),
-            read: this.device.createBuffer({
-                size: byteSize,
-                usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-                label: `anime4k-timestamp-readback-${index}`,
-            }),
-        }));
+        const created: ReadbackSlot[] = [];
+        try {
+            for (let index = 0; index < this.ringSize; index++) {
+                const resolve = this.device.createBuffer({
+                    size: byteSize,
+                    usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
+                    label: `anime4k-timestamp-resolve-${index}`,
+                });
+                const read = this.device.createBuffer({
+                    size: byteSize,
+                    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+                    label: `anime4k-timestamp-readback-${index}`,
+                });
+                created.push({ resolve, read });
+            }
+            return created;
+        } catch (error) {
+            for (const slot of created) {
+                try { slot.resolve.destroy(); } catch { /* best-effort */ }
+                try { slot.read.destroy(); } catch { /* best-effort */ }
+            }
+            throw error;
+        }
     }
 
     private destroyResources(): void {
@@ -632,8 +650,9 @@ export class GpuTimestampProfiler {
         if (this.slots.some((slot) => slot !== 'free')) return;
 
         const target = this.maxQueriesSeen;
+        let querySet: GPUQuerySet | null = null;
         try {
-            const querySet = this.device.createQuerySet({
+            querySet = this.device.createQuerySet({
                 type: 'timestamp',
                 count: this.ringSize * target,
                 label: 'anime4k-timestamp-queries',
@@ -664,6 +683,11 @@ export class GpuTimestampProfiler {
                 }
             }
         } catch {
+            try {
+                querySet?.destroy();
+            } catch {
+                // Best-effort.
+            }
             this.noteFailure();
         }
     }
@@ -681,12 +705,11 @@ export class GpuTimestampProfiler {
         register = true,
     ): void {
         if (this.state !== 'active' || this.currentFrame !== frame) return;
-        if (frame.overflowed) return;
 
         const begin = frame.nextQueries;
         const end = begin + 1;
         frame.nextQueries += 2;
-        if (begin + 2 > frame.capacity) {
+        if (frame.overflowed || begin + 2 > frame.capacity) {
             frame.overflowed = true;
             return;
         }
@@ -724,12 +747,11 @@ export class GpuTimestampProfiler {
 
     private writesForFrame(frame: FrameRecording, label: string): TimestampWrites | undefined {
         if (this.state !== 'active' || this.currentFrame !== frame) return undefined;
-        if (frame.overflowed) return undefined;
 
         const begin = frame.nextQueries;
         const end = begin + 1;
         frame.nextQueries += 2;
-        if (begin + 2 > frame.capacity) {
+        if (frame.overflowed || begin + 2 > frame.capacity) {
             frame.overflowed = true;
             return undefined;
         }
@@ -748,8 +770,13 @@ export class GpuTimestampProfiler {
 
     // ─── Readback ───
 
-    private onMapped(frame: FrameRecording, buffer: GPUBuffer): void {
-        if (this.state === 'destroyed') {
+    private onMapped(frame: FrameRecording, buffer: GPUBuffer, mapGeneration: number): void {
+        if (this.state === 'destroyed' || mapGeneration !== this.resetGeneration) {
+            try {
+                buffer.unmap();
+            } catch {
+                // Best-effort.
+            }
             this.releaseSlot(frame.slot);
             return;
         }

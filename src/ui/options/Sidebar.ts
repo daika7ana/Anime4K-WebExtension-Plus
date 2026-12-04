@@ -21,6 +21,15 @@ export class Sidebar {
     this.toggleButton.addEventListener('click', this.toggle.bind(this));
     this.overlay.addEventListener('click', this.close.bind(this));
     this.menu.addEventListener('click', this.handleNavigation.bind(this));
+    this.menu.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        const target = e.target as HTMLElement;
+        if (target.closest('.menu-item')) {
+          e.preventDefault();
+          this.handleNavigation(e);
+        }
+      }
+    });
   }
 
   public toggle(): void {

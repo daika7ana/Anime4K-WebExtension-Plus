@@ -32,6 +32,8 @@ function getOrCreateContainer(): HTMLElement | null {
 function createToastElement(message: string, type: ToastType): HTMLElement {
   const toast = document.createElement('div');
   toast.className = `${TOAST_CLASS} toast-${type}`;
+  toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  toast.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
 
   const icon = document.createElement('span');
   icon.className = 'toast-icon';
@@ -57,7 +59,7 @@ function createToastElement(message: string, type: ToastType): HTMLElement {
  * @param toast - The toast HTMLElement returned by showToast.
  */
 export function removeToast(toast: HTMLElement): void {
-  if (!toast.parentNode) return;
+  if (!toast.parentNode || toast.classList.contains(REMOVING_CLASS)) return;
 
   const timerId = Number(toast.dataset.timerId);
   if (timerId) {

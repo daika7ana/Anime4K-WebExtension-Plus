@@ -176,9 +176,26 @@ export class DiagnosticsOverlay {
   private lastTimingRenderTime = Number.NEGATIVE_INFINITY;
   private lastRenderTime = Number.NEGATIVE_INFINITY;
   private lastSnapshot: ProfilerSnapshot | null = null;
-  private frameTimes: number[] = [];
+  private frameTimes = new Float64Array(DiagnosticsOverlay.MAX_FRAME_TIMES);
+  private frameTimesIndex = 0;
+  private frameTimesCount = 0;
+  private frameTimesSum = 0;
+  private lastFrameDelta = 0;
   private lastUpdateTime = 0;
   private hasFirstUpdate = false;
+  private readonly cachedTimingStrings = {
+    unavailable: t('diagnosticsGpuTimingsUnavailable', 'GPU timings unavailable'),
+    cpuLimited: t('diagnosticsCpuTimingLimited', 'CPU timings limited to 0.1 ms'),
+    pass: t('diagnosticsTimingPass', 'Pass'),
+    cpuP50: t('diagnosticsTimingCpuP50', 'CPU p50'),
+    cpuP95: t('diagnosticsTimingCpuP95', 'CPU p95'),
+    gpuP50: t('diagnosticsTimingGpuP50', 'GPU p50'),
+    gpuP95: t('diagnosticsTimingGpuP95', 'GPU p95'),
+    gpuP99: t('diagnosticsTimingGpuP99', 'GPU p99'),
+    total: t('diagnosticsTimingTotal', 'Total GPU'),
+    framesSampled: t('diagnosticsFramesSampled', 'Frames sampled'),
+    gpuShare: t('diagnosticsGpuShare', 'GPU'),
+  };
   private adapterInfo: string;
   private info: DiagnosticsInfo | null = null;
   private detailMode: DiagnosticsDetailMode = 'auto';
@@ -883,28 +900,24 @@ export class DiagnosticsOverlay {
       // was hidden, page was backgrounded, or initialization gap). This prevents
       // one bad delta from polluting the rolling average for up to 60 frames.
       if (wallDelta > DiagnosticsOverlay.MAX_REASONABLE_DELTA_MS) {
-        this.frameTimes = [];
+        this.frameTimesIndex = 0;
+        this.frameTimesCount = 0;
+        this.frameTimesSum = 0;
+        this.lastFrameDelta = 0;
       } else {
-        this.frameTimes.push(wallDelta);
-        if (this.frameTimes.length > DiagnosticsOverlay.MAX_FRAME_TIMES) {
-          this.frameTimes = this.frameTimes.slice(-DiagnosticsOverlay.MAX_FRAME_TIMES);
+        if (this.frameTimesCount === DiagnosticsOverlay.MAX_FRAME_TIMES) {
+          this.frameTimesSum -= this.frameTimes[this.frameTimesIndex];
+        } else {
+          this.frameTimesCount++;
         }
+        this.frameTimes[this.frameTimesIndex] = wallDelta;
+        this.frameTimesSum += wallDelta;
+        this.frameTimesIndex = (this.frameTimesIndex + 1) % DiagnosticsOverlay.MAX_FRAME_TIMES;
+        this.lastFrameDelta = wallDelta;
       }
     }
     this.lastUpdateTime = now;
     this.hasFirstUpdate = true;
-
-    const avgFrameTime = this.frameTimes.length > 0
-      ? this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length
-      : 0;
-    const fps = avgFrameTime > 0 ? (1000 / avgFrameTime) : 0;
-    const currentFrameTime = this.frameTimes.length > 0
-      ? this.frameTimes[this.frameTimes.length - 1]
-      : 0;
-    // Per-frame processing cost is the larger of the CPU time already measured
-    // for this frame and the GPU p50 reported by the profiler (0 when absent).
-    const gpuMs = snapshot?.totalGpuP50 ?? 0;
-    const processingMs = Math.max(frameTime, gpuMs);
 
     // Sampling above runs on every frame, but the DOM is only rewritten at
     // ~5 Hz: per-frame textContent/style writes are pure overhead.
@@ -912,6 +925,16 @@ export class DiagnosticsOverlay {
       return;
     }
     this.lastRenderTime = now;
+
+    const avgFrameTime = this.frameTimesCount > 0
+      ? this.frameTimesSum / this.frameTimesCount
+      : 0;
+    const fps = avgFrameTime > 0 ? (1000 / avgFrameTime) : 0;
+    const currentFrameTime = this.lastFrameDelta;
+    // Per-frame processing cost is the larger of the CPU time already measured
+    // for this frame and the GPU p50 reported by the profiler (0 when absent).
+    const gpuMs = snapshot?.totalGpuP50 ?? 0;
+    const processingMs = Math.max(frameTime, gpuMs);
 
     if (this.fpsEl) {
       this.fpsEl.textContent = fps.toFixed(2);
@@ -1020,7 +1043,7 @@ export class DiagnosticsOverlay {
       grid.style.display = 'none';
       note.style.display = 'none';
       frames.style.display = 'none';
-      status.textContent = t('diagnosticsGpuTimingsUnavailable', 'GPU timings unavailable');
+      status.textContent = this.cachedTimingStrings.unavailable;
       status.style.display = 'block';
       this.renderGpuShare(snapshot);
       return;
@@ -1039,17 +1062,17 @@ export class DiagnosticsOverlay {
       note.textContent = '';
     } else {
       note.style.display = 'block';
-      note.textContent = t('diagnosticsCpuTimingLimited', 'CPU timings limited to 0.1 ms');
+      note.textContent = this.cachedTimingStrings.cpuLimited;
     }
 
-    grid.appendChild(this.createTimingCell(t('diagnosticsTimingPass', 'Pass'), 'timing-pass timing-head'));
+    grid.appendChild(this.createTimingCell(this.cachedTimingStrings.pass, 'timing-pass timing-head'));
     if (showCpu) {
-      grid.appendChild(this.createTimingCell(t('diagnosticsTimingCpuP50', 'CPU p50'), 'timing-cell timing-head'));
-      grid.appendChild(this.createTimingCell(t('diagnosticsTimingCpuP95', 'CPU p95'), 'timing-cell timing-head'));
+      grid.appendChild(this.createTimingCell(this.cachedTimingStrings.cpuP50, 'timing-cell timing-head'));
+      grid.appendChild(this.createTimingCell(this.cachedTimingStrings.cpuP95, 'timing-cell timing-head'));
     }
-    grid.appendChild(this.createTimingCell(t('diagnosticsTimingGpuP50', 'GPU p50'), 'timing-cell timing-head'));
-    grid.appendChild(this.createTimingCell(t('diagnosticsTimingGpuP95', 'GPU p95'), 'timing-cell timing-head'));
-    grid.appendChild(this.createTimingCell(t('diagnosticsTimingGpuP99', 'GPU p99'), 'timing-cell timing-head'));
+    grid.appendChild(this.createTimingCell(this.cachedTimingStrings.gpuP50, 'timing-cell timing-head'));
+    grid.appendChild(this.createTimingCell(this.cachedTimingStrings.gpuP95, 'timing-cell timing-head'));
+    grid.appendChild(this.createTimingCell(this.cachedTimingStrings.gpuP99, 'timing-cell timing-head'));
 
     const maxGpu = snapshot.passes.reduce(
       (max, pass) => Math.max(max, pass.gpuP50 ?? 0),
@@ -1089,7 +1112,7 @@ export class DiagnosticsOverlay {
     }
 
     // Total GPU row aligns under the GPU columns; total has no p99.
-    grid.appendChild(this.createTimingCell(t('diagnosticsTimingTotal', 'Total GPU'), 'timing-pass timing-total'));
+    grid.appendChild(this.createTimingCell(this.cachedTimingStrings.total, 'timing-pass timing-total'));
     if (showCpu) {
       grid.appendChild(this.createTimingCell('', 'timing-cell'));
       grid.appendChild(this.createTimingCell('', 'timing-cell'));
@@ -1098,14 +1121,14 @@ export class DiagnosticsOverlay {
     grid.appendChild(this.createTimingCell(formatTimingMs(snapshot.totalGpuP95), 'timing-cell timing-total'));
     grid.appendChild(this.createTimingCell('', 'timing-cell'));
 
-    frames.textContent = `${t('diagnosticsFramesSampled', 'Frames sampled')}: ${snapshot.framesSampled}`;
+    frames.textContent = `${this.cachedTimingStrings.framesSampled}: ${snapshot.framesSampled}`;
     this.renderGpuShare(snapshot);
   }
 
   /** Compact-only summary of GPU cost as a share of the frame budget. */
   private renderGpuShare(snapshot: ProfilerSnapshot): void {
     if (!this.gpuShareEl) return;
-    const label = t('diagnosticsGpuShare', 'GPU');
+    const label = this.cachedTimingStrings.gpuShare;
     const p50 = snapshot.totalGpuP50;
     if (p50 === null || !Number.isFinite(p50)) {
       this.gpuShareEl.textContent = `${label} \u2014`;
@@ -1141,8 +1164,12 @@ export class DiagnosticsOverlay {
       this.host.style.display = 'none';
       return;
     }
+    if (this.host.style.display === 'none') {
+      this.host.style.display = '';
+    }
 
-    const parentRect = this.video.parentElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const containingEl = (this.host.offsetParent as Element | null) ?? this.video.parentElement;
+    const parentRect = containingEl?.getBoundingClientRect() ?? { left: 0, top: 0 };
     this.host.style.left = `${rect.left - parentRect.left}px`;
     this.host.style.top = `${rect.top - parentRect.top}px`;
     this.host.style.width = `${rect.width}px`;
@@ -1154,6 +1181,21 @@ export class DiagnosticsOverlay {
       this.smallVideo = small;
       this.applyEffectiveMode();
     }
+  }
+
+  public detach(): void {
+    this.resizeObserver?.disconnect();
+    this.host?.remove();
+  }
+
+  public reattach(newVideo: HTMLVideoElement): void {
+    this.resizeObserver?.disconnect();
+    this.video = newVideo;
+    if (this.host) {
+      newVideo.parentElement?.insertBefore(this.host, newVideo);
+      this.resizeObserver?.observe(newVideo);
+    }
+    this.updatePosition();
   }
 
   public destroy(): void {

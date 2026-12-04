@@ -104,10 +104,8 @@ export function referenceCas(
         const maxSum = crossMax + fullMax;
 
         const reciprocalMax = 1 / Math.max(maxSum, MAX_SUM_EPSILON);
-        let amplitude = clamp01(Math.min(minSum, 2 - maxSum) * reciprocalMax);
-        amplitude = 1 / Math.sqrt(amplitude); // inverseSqrt
-
-        const weight = -(1 / (amplitude * peak));
+        const amplitude = clamp01(Math.min(minSum, 2 - maxSum) * reciprocalMax);
+        const weight = -Math.sqrt(amplitude) / peak;
         const reciprocalWeight = 1 / (4 * weight + 1);
 
         const window = b + d + (f + h);

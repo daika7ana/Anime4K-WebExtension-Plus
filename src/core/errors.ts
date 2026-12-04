@@ -2,14 +2,11 @@
  * Base renderer error class. All renderer-specific errors should inherit from this class.
  */
 export class RendererError extends Error {
-  public cause?: Error;
+  declare public cause?: Error;
 
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'RendererError';
-    if (options?.cause instanceof Error) {
-      this.cause = options.cause;
-    }
   }
 }
 

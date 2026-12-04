@@ -25,7 +25,6 @@ import { PERFORMANCE_TIERS, RESOLUTION_SETTINGS } from '@/constants';
 import {
   getEffectDescriptorById,
   isKnownBackendId,
-  listEffectDescriptors,
   resolveEffectReference,
 } from './effect-registry';
 
@@ -129,15 +128,6 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-/**
- * Every registered effect (including hidden/system ones such as ColorAdjust),
- * keyed by id. Derived from the composed engine registry so validation accepts
- * exactly what the engine seam can resolve.
- */
-const DESCRIPTORS_BY_ID = new Map<string, EffectDescriptor>(
-  listEffectDescriptors({ includeHidden: true }).map((descriptor) => [descriptor.id, descriptor]),
-);
-
 function describeType(value: unknown): string {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
@@ -166,7 +156,7 @@ function collectEffectIssues(
     return;
   }
 
-  const descriptor = DESCRIPTORS_BY_ID.get(id);
+  const descriptor = getEffectDescriptorById(id);
   if (!descriptor) {
     issues.push({ path: `${path}.id`, message: `Unknown effect id: ${id}` });
     return;
@@ -266,7 +256,7 @@ function toImportedMode(mode: Record<string, unknown>): CustomMode {
   const rawEffects = (mode.effects as unknown[]) ?? [];
   const effects = rawEffects.reduce<EnhancementEffect[]>((acc, rawEffect) => {
     if (!isRecord(rawEffect) || typeof rawEffect.id !== 'string') return acc;
-    const descriptor = DESCRIPTORS_BY_ID.get(rawEffect.id);
+    const descriptor = getEffectDescriptorById(rawEffect.id);
     if (!descriptor) return acc;
     acc.push(buildCatalogEffect(descriptorToCatalogEffect(descriptor), rawEffect.params));
     return acc;
@@ -366,9 +356,9 @@ export function formatValidationIssues(issues: readonly ValidationIssue[]): stri
 
 function sanitizeParams(
   descriptor: EffectDescriptor,
+  catalog: EnhancementEffect,
   rawParams: unknown,
 ): Record<string, number> | undefined {
-  const catalog = descriptorToCatalogEffect(descriptor);
   if (!catalog.params) {
     if (rawParams !== undefined && rawParams !== null) {
       warn(`Ignoring params for effect ${catalog.className} which exposes no parameters.`);
@@ -424,7 +414,7 @@ export function toCanonicalEffect(raw: unknown): EnhancementEffect | null {
 
   const { descriptor } = resolution.effect;
   const catalog = descriptorToCatalogEffect(descriptor);
-  const params = sanitizeParams(descriptor, raw.params);
+  const params = sanitizeParams(descriptor, catalog, raw.params);
   return params ? { ...catalog, params } : { ...catalog };
 }
 

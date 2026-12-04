@@ -38,12 +38,12 @@ function target(
   return result;
 }
 
-function makeDummy(onDestroy?: () => void): DestroyablePipeline {
+function makeDummy(onDispose?: () => void): DestroyablePipeline {
   return {
     pass: () => Promise.resolve(),
     getOutputTexture: () => ({ destroy: vi.fn() } as unknown as GPUTexture),
     updateParam: () => {},
-    destroy: () => onDestroy?.(),
+    dispose: () => onDispose?.(),
   };
 }
 
@@ -219,8 +219,8 @@ describe('PipelinePreWarmer', () => {
     await prewarmer.warm(device, [target('Asset', { prewarmable: false })], compile);
 
     expect(compile).not.toHaveBeenCalled();
-    // A dummy texture is still created for the warm pass.
-    expect(mock.device.createTexture).toHaveBeenCalled();
+    // No dummy texture is allocated when all targets are skipped.
+    expect(mock.device.createTexture).not.toHaveBeenCalled();
   });
 
   it('skips effects with loadsAssets === true', async () => {
@@ -338,5 +338,31 @@ describe('PipelinePreWarmer', () => {
         throw new Error('Boom!');
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('calls .dispose() and does not destroy shared dummyTexture when outputTexture aliases input', async () => {
+    const device = mock.device as unknown as GPUDevice;
+    const dispose = vi.fn();
+    const secondCompile = vi.fn(() => makeDummy());
+
+    await prewarmer.warm(
+      device,
+      [target('ClampHighlights'), target('CNNM')],
+      (ref, _dev, dummyTexture) => {
+        if (ref.className === 'ClampHighlights') {
+          return {
+            outputTexture: dummyTexture,
+            dispose,
+          } as unknown as DestroyablePipeline;
+        }
+        return secondCompile();
+      },
+    );
+
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(secondCompile).toHaveBeenCalledTimes(1);
+    // dummyTexture is destroyed only once in finally(), not during ClampHighlights cleanup
+    const createdTex = mock.device.createTexture.mock.results[0]?.value;
+    expect(createdTex.destroy).toHaveBeenCalledTimes(1);
   });
 });

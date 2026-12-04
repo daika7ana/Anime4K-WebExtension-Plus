@@ -637,5 +637,8 @@
   },
   "diagnosticsDetailExpanded": {
     "message": "Подробный"
+  },
+  "saveFailed": {
+    "message": "Не удалось сохранить настройки."
   }
 }

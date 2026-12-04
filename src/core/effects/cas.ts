@@ -37,7 +37,8 @@ export class CAS {
     sharpness?: number;
   }) {
     this.device = descriptor.device;
-    this.sharpness = descriptor.sharpness ?? 0.5;
+    const rawSharpness = descriptor.sharpness ?? 0.5;
+    this.sharpness = Number.isFinite(rawSharpness) ? Math.max(0, Math.min(1, rawSharpness)) : 0.5;
 
     const inputSize = {
       width: descriptor.inputTexture.width,
@@ -58,17 +59,9 @@ export class CAS {
     });
     this.device.queue.writeBuffer(this.paramsBuffer, 0, new Float32Array([this.sharpness, 0]));
 
-    // Create shader module (shared/cached per device — immutable)
+    // Create shader module and compute pipeline (shared/cached per device)
     const shaderModule = gpuResourceCache.getShaderModule(this.device, CAS_SHADER, 'cas');
-
-    // Create compute pipeline
-    this.pipeline = this.device.createComputePipeline({
-      layout: 'auto',
-      compute: {
-        module: shaderModule,
-        entryPoint: 'main',
-      },
-    });
+    this.pipeline = gpuResourceCache.getComputePipeline(this.device, shaderModule, 'cas');
 
     // Create bind group
     this.bindGroup = this.device.createBindGroup({
@@ -107,7 +100,7 @@ export class CAS {
   }
 
   /** Clean up GPU resources */
-  destroy(): void {
+  dispose(): void {
     this.outputTexture.destroy();
     this.paramsBuffer.destroy();
   }

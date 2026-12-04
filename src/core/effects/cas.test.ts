@@ -244,7 +244,7 @@ describe('CAS', () => {
       const outputTexture = cas.getOutputTexture();
       const paramsBuffer = (mockDevice.createBuffer as any).mock.results[0]?.value;
 
-      cas.destroy();
+      cas.dispose();
 
       expect((outputTexture as any).destroy).toHaveBeenCalled();
       expect(paramsBuffer.destroy).toHaveBeenCalled();

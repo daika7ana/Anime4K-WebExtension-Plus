@@ -12,6 +12,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { DestroyablePipeline, EnhancementEffect } from '@/types';
 import {
   compileEffectChain,
+  disposePipelines,
   DEFERRED_APPLY_LABEL,
   type CompileChainEffectArgs,
   type ChainEffectStep,
@@ -211,12 +212,12 @@ describe('compileEffectChain superseded cleanup', () => {
    * compile destroys every pipeline it created (each owns an output texture).
    */
   function trackedStep(index: number, track: Array<ReturnType<typeof vi.fn>>): ChainEffectStep {
-    const destroy = vi.fn();
-    track.push(destroy);
+    const dispose = vi.fn();
+    track.push(dispose);
     return {
       pipeline: {
         getOutputTexture: () => texture(`step-${index}-output`),
-        destroy,
+        dispose,
       } as unknown as DestroyablePipeline,
       label: `step-${index}`,
       scaleApplied: false,
@@ -254,18 +255,18 @@ describe('compileEffectChain superseded cleanup', () => {
   });
 
   it('destroys the deferred epilogue nodes materialized before the post-pass stale check', async () => {
-    const mainDestroy = vi.fn();
-    const deferredDestroy = vi.fn();
+    const mainDispose = vi.fn();
+    const deferredDispose = vi.fn();
 
     const deferredPipeline = {
       getOutputTexture: () => texture('deferred-output'),
-      destroy: deferredDestroy,
+      dispose: deferredDispose,
     } as unknown as DestroyablePipeline;
 
     const mainPipeline = {
       getOutputTexture: () => texture('main-output'),
       getDeferredPipeline: () => deferredPipeline,
-      destroy: mainDestroy,
+      dispose: mainDispose,
     } as unknown as DestroyablePipeline;
 
     // First stale check (after the main loop) passes; the deferred epilogue is
@@ -292,7 +293,15 @@ describe('compileEffectChain superseded cleanup', () => {
 
     expect(result.superseded).toBe(true);
     expect(result.pipelines).toEqual([]);
-    expect(mainDestroy).toHaveBeenCalledTimes(1);
-    expect(deferredDestroy).toHaveBeenCalledTimes(1);
+    expect(mainDispose).toHaveBeenCalledTimes(1);
+    expect(deferredDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('disposePipelines invokes .dispose()', () => {
+    const dispose = vi.fn();
+    disposePipelines([
+      { dispose } as unknown as DestroyablePipeline,
+    ]);
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 });

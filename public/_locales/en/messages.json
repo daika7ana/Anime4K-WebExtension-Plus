@@ -637,5 +637,8 @@
   },
   "diagnosticsDetailExpanded": {
     "message": "Expanded"
+  },
+  "saveFailed": {
+    "message": "Failed to save settings."
   }
 }

@@ -383,7 +383,7 @@ describe('ColorAdjust', () => {
       const paramsBuffer = (mockDevice.createBuffer as any).mock.results[0]?.value;
       const params2Buffer = (mockDevice.createBuffer as any).mock.results[1]?.value;
 
-      ca.destroy();
+      ca.dispose();
 
       expect((outputTexture as any).destroy).toHaveBeenCalled();
       expect(paramsBuffer.destroy).toHaveBeenCalled();

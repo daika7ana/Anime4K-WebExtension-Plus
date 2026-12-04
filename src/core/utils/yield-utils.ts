@@ -37,8 +37,20 @@ export async function yieldToMain(): Promise<void> {
  */
 export async function yieldToAnimationFrame(): Promise<void> {
   return new Promise<void>(resolve => {
-    requestAnimationFrame(() => resolve());
+    let settled = false;
+    let rafId = 0;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cancelAnimationFrame(rafId);
+      resolve();
+    }, 1000);
     // rAF is paused for hidden/backgrounded documents; never hang the caller.
-    setTimeout(() => resolve(), 1000);
+    rafId = requestAnimationFrame(() => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    });
   });
 }

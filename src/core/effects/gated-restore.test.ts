@@ -21,7 +21,7 @@ function fakeRestore(width = 16, height = 16) {
     pass: vi.fn().mockResolvedValue(undefined),
     getOutputTexture: vi.fn(() => output as unknown as GPUTexture),
     updateParam: vi.fn(),
-    destroy: vi.fn(),
+    dispose: vi.fn(),
   };
   return { restore, output };
 }
@@ -207,11 +207,11 @@ describe('GatedRestore', () => {
       const output = gated.getOutputTexture();
       const uniformBuffer = mockDevice.createBuffer.mock.results[0]?.value;
 
-      gated.destroy();
+      gated.dispose();
 
       expect((output as any).destroy).toHaveBeenCalled();
       expect(uniformBuffer.destroy).toHaveBeenCalled();
-      expect(restore.destroy).toHaveBeenCalled();
+      expect(restore.dispose).toHaveBeenCalled();
     });
   });
 });

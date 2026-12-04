@@ -353,4 +353,29 @@ describe('gpu-device-manager', () => {
       await expect(acquireGPUDevice()).rejects.toThrow('WebGPU not supported: No adapter found.');
     });
   });
+
+  // ── Coalesced acquire + immediate release race ──
+
+  describe('coalesced acquire/release race', () => {
+    let mock: ReturnType<typeof installGPUMock>;
+
+    beforeEach(() => {
+      invalidatePreWarm();
+      mock = installGPUMock();
+    });
+
+    afterEach(() => {
+      removeGPUMock();
+    });
+
+    it('never reuses a destroyed device for a subsequent acquire before device.lost settles', async () => {
+      const lease1 = await acquireGPUDevice();
+      lease1.release();
+      const lease2 = await acquireGPUDevice();
+
+      expect(lease1).not.toBe(lease2);
+      expect(mock.adapter.requestDevice).toHaveBeenCalledTimes(2);
+      lease2.release();
+    });
+  });
 });

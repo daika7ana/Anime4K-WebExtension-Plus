@@ -12,6 +12,10 @@ export function waitForMediaEvent(
   timeoutError: Error,
   timeoutMs: number = MEDIA_READY_TIMEOUT_MS,
 ): Promise<void> {
+  if (video.error) {
+    return Promise.reject(new Error('Video failed to load.'));
+  }
+
   return new Promise<void>((resolve, reject) => {
     // Cleanup disarms every other path: it clears the timer and removes both
     // listeners, so only one of the three can ever settle the promise.

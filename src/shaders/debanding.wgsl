@@ -5,6 +5,13 @@
 @group(0) @binding(1) var outputTex: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(2) var<uniform> params: vec2<f32>; // x = strength (0.0–1.0), y = bandThreshold (0.0–1.0)
 
+const BAYER4 = array<f32, 16>(
+   0.0,  8.0,  2.0, 10.0,
+  12.0,  4.0, 14.0,  6.0,
+   3.0, 11.0,  1.0,  9.0,
+  15.0,  7.0, 13.0,  5.0
+);
+
 // 4x4 Bayer ordered dither. Returns a deterministic value in [0, 1].
 // Preferable to per-pixel white noise for debanding: distributes quantization
 // energy across spatial frequencies in a way the eye perceives as less "grainy".
@@ -17,13 +24,7 @@ fn bayer4(x: i32, y: i32) -> f32 {
   let xm = x & 3;
   let ym = y & 3;
   let idx = ym * 4 + xm;
-  let lookup = array<f32, 16>(
-     0.0,  8.0,  2.0, 10.0,
-    12.0,  4.0, 14.0,  6.0,
-     3.0, 11.0,  1.0,  9.0,
-    15.0,  7.0, 13.0,  5.0
-  );
-  return (lookup[idx] + 0.5) / 16.0;
+  return (BAYER4[idx] + 0.5) / 16.0;
 }
 
 // Convert RGB to approximate perceptual luminance
@@ -76,7 +77,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // Detect banding: low contrast + smooth gradient = likely banded
   // The threshold controls sensitivity: lower = more aggressive detection
-  let bandMask = 1.0 - smoothstep(0.0, bandThreshold, diff);
+  // Guard against bandThreshold <= 0.0 to avoid WGSL smoothstep(0.0, 0.0, x) UB.
+  var bandMask: f32 = 0.0;
+  if (bandThreshold > 0.0) {
+    bandMask = 1.0 - smoothstep(0.0, bandThreshold, diff);
+  }
 
   // Ordered dither based on pixel position — consistent across frames (no temporal
   // flicker). Bayer is monochromatic, applied to all channels with the same pattern.

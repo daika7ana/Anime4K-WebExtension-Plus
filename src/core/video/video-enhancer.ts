@@ -103,6 +103,15 @@ export class VideoEnhancer {
     this.diagnosticsOverlay?.setInfo({
       inputResolution: formatResolution(this.video.videoWidth, this.video.videoHeight),
     });
+    if (this.renderer && this.activeResolutionSetting && this.video.videoWidth > 0 && this.video.videoHeight > 0) {
+      void getSettings().then((settings) => {
+        if (!this.destroyed && this.renderer) {
+          return this.updateSettings(settings);
+        }
+      }).catch((err) => {
+        console.warn('[Anime4KWebExt] Failed to update settings on metadata change:', err);
+      });
+    }
   };
 
   private constructor(private video: HTMLVideoElement) {
@@ -147,6 +156,7 @@ export class VideoEnhancer {
     this.video.crossOrigin = 'anonymous';
 
     const currentTime = this.video.currentTime;
+    const hadSrcAttr = this.video.hasAttribute('src');
     const originalSrc = this.video.src;
     const isPaused = this.video.paused;
 
@@ -158,24 +168,36 @@ export class VideoEnhancer {
       new Error(t('videoNotReady', "Video isn't ready. Start playback, then try again.")),
     );
 
-    this.video.src = '';
-    this.video.src = originalSrc;
+    if (hadSrcAttr) {
+      this.video.src = '';
+      this.video.src = originalSrc;
+    } else {
+      // Video uses child <source> elements; setting video.src = '' would resolve
+      // to document URL and break <source> selection.
+      this.video.removeAttribute('src');
+    }
     this.video.load();
 
     try {
       await ready;
     } catch (error) {
+      if (this.destroyed) throw error;
       // The server sent no CORS headers: put the element back the way it was so
       // the user's playback is not left broken, then let the caller report it.
       this.video.crossOrigin = previousCrossOrigin;
-      this.video.src = '';
-      this.video.src = originalSrc;
+      if (hadSrcAttr) {
+        this.video.src = '';
+        this.video.src = originalSrc;
+      } else {
+        this.video.removeAttribute('src');
+      }
       this.video.load();
       if (!isPaused) {
         this.video.play()?.catch(() => { /* autoplay may be blocked after reload */ });
       }
       throw error;
     }
+    if (this.destroyed) return;
     this.video.currentTime = currentTime;
     if (!isPaused) {
       this.video.play().catch(e => console.warn('[Anime4KWebExt] Autoplay after reload was blocked.', e));
@@ -194,7 +216,7 @@ export class VideoEnhancer {
    * @param explicit - True for user-initiated toggles, false for internal ones
    *   (auto-enable, page-level disable, settings reapply).
    */
-  async toggleEnhancement(explicit = false): Promise<void> {
+  async toggleEnhancement(explicit = false, suppressErrors = false): Promise<void> {
     if (this.destroyed) return;
     if (explicit) this.onUserToggle?.();
 
@@ -229,7 +251,7 @@ export class VideoEnhancer {
       if (settings.enableCrossOriginFix) {
         // --- First line of defense: proactive check ---
         const videoUrl = this.video.src;
-        if (videoUrl && videoUrl.startsWith('http') && !this.video.crossOrigin) {
+        if (videoUrl && videoUrl.startsWith('http') && this.video.crossOrigin === null) {
           try {
             const videoOrigin = new URL(videoUrl).origin;
             if (videoOrigin !== window.location.origin) {
@@ -260,7 +282,7 @@ export class VideoEnhancer {
         // --- Second line of defense: error fallback ---
         console.warn('[Anime4KWebExt] Fallback: Caught a SecurityError. Attempting to fix and retry...');
         try {
-          await this.fixCrossOrigin();
+          await this.fixCrossOrigin(true);
           await this.initRenderer(); // Retry
           if (this.destroyed) return;
           this.video.setAttribute(ANIME4K_APPLIED_ATTR, 'true');
@@ -269,18 +291,24 @@ export class VideoEnhancer {
           if (this.destroyed) return;
           console.error('[Anime4KWebExt] Enhancer failed even after retry:', retryError);
           this.disableEnhancement();
-          this.showErrorModal((retryError as Error).message || t('enhanceError'));
+          if (!suppressErrors) {
+            this.showErrorModal((retryError as Error).message || t('enhanceError'));
+          }
         }
       } else if (isCrossOriginError && !settings.enableCrossOriginFix) {
         // --- User prompt ---
         console.warn('[Anime4KWebExt] Cross-origin error detected, but fix is disabled. Prompting user.');
         this.disableEnhancement();
+        if (!suppressErrors) {
           this.showErrorModal(t('crossOriginHint', 'Enhancement failed due to cross-origin restrictions. Please enable Compatibility Mode in the options.'), true);
+        }
       } else {
         // --- Other errors ---
         console.error('[Anime4KWebExt] Failed to initialize enhancer:', err);
         this.disableEnhancement();
-        this.showErrorModal(err.message || t('enhanceError'));
+        if (!suppressErrors) {
+          this.showErrorModal(err.message || t('enhanceError'));
+        }
       }
     } finally {
       this.initializing = false;
@@ -401,9 +429,11 @@ export class VideoEnhancer {
         this.disableEnhancement();
       },
       onFirstFrameRendered: () => {
+        if (this.destroyed) return;
         this.overlay.showCanvas();
       },
       onProgress: (stage: string | null) => {
+        if (this.destroyed) return;
         if (stage === null) {
           // Warmup complete, restore button text
           this.button.innerText = t('cancelEnhance');
@@ -459,14 +489,6 @@ export class VideoEnhancer {
       targetResolutionSetting
     );
 
-    // If the target dimensions have changed, update the canvas size. This must be done before calling the renderer update.
-    const canvas = this.overlay.getCanvas();
-    if (newTargetDimensions.width !== canvas.width || newTargetDimensions.height !== canvas.height) {
-      console.log(`[Anime4KWebExt] Target resolution changed, resizing canvas to ${newTargetDimensions.width}x${newTargetDimensions.height}.`);
-      canvas.width = newTargetDimensions.width;
-      canvas.height = newTargetDimensions.height;
-    }
-
     // Get the actual effect chain based on mode and performance tier
     const baseEffects = getEffectsForMode(selectedMode, newSettings.performanceTier);
     const effects = this.getEffectsWithColorGrading(baseEffects, newSettings.colorGrading);
@@ -481,6 +503,16 @@ export class VideoEnhancer {
     // nulled or stale instance.
     if (this.destroyed || this.renderer !== renderer) return;
 
+    // Update the canvas size only after surviving the async guard and only for non-zero dimensions.
+    if (newTargetDimensions.width > 0 && newTargetDimensions.height > 0) {
+      const canvas = this.overlay.getCanvas();
+      if (newTargetDimensions.width !== canvas.width || newTargetDimensions.height !== canvas.height) {
+        console.log(`[Anime4KWebExt] Target resolution changed, resizing canvas to ${newTargetDimensions.width}x${newTargetDimensions.height}.`);
+        canvas.width = newTargetDimensions.width;
+        canvas.height = newTargetDimensions.height;
+      }
+    }
+
     // Call the renderer's unified configuration update method, which intelligently handles changes
     await renderer.updateConfiguration({
       effects: effects,
@@ -490,6 +522,10 @@ export class VideoEnhancer {
 
     // The renderer may have been torn down while updateConfiguration() was in
     // flight; do not mutate enhancer state or touch the diagnostics overlay.
+    if (this.destroyed || this.renderer !== renderer) return;
+
+    await (renderer as unknown as { setEnableGpuTimings?: (v: boolean) => Promise<void> })
+      .setEnableGpuTimings?.(Boolean(localSettings.showDiagnostics));
     if (this.destroyed || this.renderer !== renderer) return;
 
     this.currentModeId = selectedMode.id;
@@ -511,16 +547,22 @@ export class VideoEnhancer {
     if (localSettings.showDiagnostics) {
       if (!this.diagnosticsOverlay) {
         const adapterInfo = await this.getAdapterInfo();
-        // destroy() may have landed during the adapter probe; never re-create
-        // a diagnostics overlay on a torn-down enhancer.
+        // destroy() or a concurrent updateSettings() may have landed during the
+        // adapter probe; never re-create or duplicate a diagnostics overlay.
         if (this.destroyed || this.renderer !== renderer) return;
-        this.diagnosticsOverlay = DiagnosticsOverlay.create(
-          this.video,
-          adapterInfo,
-          diagnosticsInfo,
-          localSettings.diagnosticsDetail ?? 'auto',
-        );
-        this.diagnosticsOverlay.show();
+        const existingOverlay = this.diagnosticsOverlay as DiagnosticsOverlay | null;
+        if (!existingOverlay) {
+          this.diagnosticsOverlay = DiagnosticsOverlay.create(
+            this.video,
+            adapterInfo,
+            diagnosticsInfo,
+            localSettings.diagnosticsDetail ?? 'auto',
+          );
+          this.diagnosticsOverlay.show();
+        } else {
+          existingOverlay.setDetailMode(localSettings.diagnosticsDetail ?? 'auto');
+          existingOverlay.setInfo(diagnosticsInfo);
+        }
       } else {
         this.diagnosticsOverlay.setDetailMode(localSettings.diagnosticsDetail ?? 'auto');
         this.diagnosticsOverlay.setInfo(diagnosticsInfo);
@@ -796,6 +838,7 @@ export class VideoEnhancer {
   public detach(): void {
     console.log('[Anime4KWebExt] Detaching enhancer from video.');
     this.overlay.detach();
+    this.diagnosticsOverlay?.detach();
     // Remove the attribute since it is no longer "applied" to any DOM element at this point
     this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
   }
@@ -810,6 +853,7 @@ export class VideoEnhancer {
     this.video = newVideo;
     this.video.addEventListener('loadedmetadata', this.onVideoMetadataLoaded);
     this.overlay.reattach(newVideo);
+    this.diagnosticsOverlay?.reattach(newVideo);
 
     // The monitor/DPR listeners are independent of the video element, so there
     // is nothing to re-point here.
@@ -817,6 +861,7 @@ export class VideoEnhancer {
     // Update the renderer
     if (this.renderer) {
       await this.renderer.updateVideoSource(newVideo);
+      if (this.destroyed) return;
       // Re-apply the attribute
       this.video.setAttribute(ANIME4K_APPLIED_ATTR, 'true');
     } else {
@@ -863,22 +908,31 @@ export class VideoEnhancer {
    * Tries WebGPU adapter info first, then falls back to WebGL renderer info
    * when WebGPU info is unavailable (common with anti-fingerprinting hardening).
    */
+  private cachedAdapterInfo: string | null = null;
+
   private async getAdapterInfo(): Promise<string> {
+    if (this.cachedAdapterInfo) {
+      return this.cachedAdapterInfo;
+    }
+
     // Try WebGPU adapter info first
     try {
       if (navigator.gpu) {
         const adapter = await navigator.gpu.requestAdapter();
         if (adapter) {
           const gpuAdapter = adapter as unknown as {
-            requestAdapterInfo?: () => Promise<{ vendor: string; architecture: string; device: string; description: string }>
+            info?: Partial<GPUAdapterInfo>;
+            requestAdapterInfo?: () => Promise<{ vendor: string; architecture: string; device: string; description: string }>;
           };
-          if (gpuAdapter.requestAdapterInfo) {
-            const info = await gpuAdapter.requestAdapterInfo();
+          const info = gpuAdapter.info
+            ?? (gpuAdapter.requestAdapterInfo ? await gpuAdapter.requestAdapterInfo() : undefined);
+          if (info) {
             const parts = [info.vendor, info.architecture, info.device]
               .filter(Boolean)
-              .filter(s => s.length > 0);
+              .filter(s => typeof s === 'string' && s.length > 0);
             if (parts.length > 0) {
-              return parts.join(' ');
+              this.cachedAdapterInfo = parts.join(' ');
+              return this.cachedAdapterInfo;
             }
           }
         }
@@ -892,17 +946,23 @@ export class VideoEnhancer {
       const canvas = document.createElement('canvas');
       const gl = (canvas.getContext('webgl2') || canvas.getContext('webgl')) as WebGLRenderingContext | null;
       if (gl) {
-        const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-        if (debugInfo) {
-          const renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
-          if (renderer && typeof renderer === 'string' && renderer.length > 0) {
+        try {
+          const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+          if (debugInfo) {
+            const renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+            if (renderer && typeof renderer === 'string' && renderer.length > 0) {
+              this.cachedAdapterInfo = renderer;
+              return renderer;
+            }
+          }
+          // Last resort: standard RENDERER parameter
+          const renderer = gl.getParameter(gl.RENDERER);
+          if (renderer && typeof renderer === 'string' && renderer.length > 0 && renderer !== 'WebKit WebGL') {
+            this.cachedAdapterInfo = renderer;
             return renderer;
           }
-        }
-        // Last resort: standard RENDERER parameter
-        const renderer = gl.getParameter(gl.RENDERER);
-        if (renderer && typeof renderer === 'string' && renderer.length > 0 && renderer !== 'WebKit WebGL') {
-          return renderer;
+        } finally {
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
         }
       }
     } catch {
@@ -952,7 +1012,7 @@ export class VideoEnhancer {
       position: 'fixed', top: '20px', right: '20px',
       backgroundColor: '#333', color: '#fff', padding: '15px 20px',
       borderRadius: '4px', boxShadow: '0 2px 10px rgba(0,0,0,0.2)',
-      zIndex: '10000', maxWidth: '350px', fontFamily: 'Arial, sans-serif',
+      zIndex: '2147483647', maxWidth: '350px', fontFamily: 'Arial, sans-serif',
       fontSize: '14px', lineHeight: '1.5'
     });
 
@@ -975,7 +1035,10 @@ export class VideoEnhancer {
       notification.appendChild(link);
     }
 
-    document.body.appendChild(notification);
+    const mountTarget = (document.fullscreenElement instanceof HTMLElement && document.fullscreenElement !== this.video)
+      ? document.fullscreenElement
+      : document.body;
+    mountTarget.appendChild(notification);
     VideoEnhancer.activeNotification = notification;
 
     VideoEnhancer.notificationTimeout = window.setTimeout(() => {

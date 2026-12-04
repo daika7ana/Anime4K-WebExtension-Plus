@@ -637,5 +637,8 @@
   },
   "diagnosticsDetailExpanded": {
     "message": "详细"
+  },
+  "saveFailed": {
+    "message": "保存设置失败。"
   }
 }

@@ -29,12 +29,22 @@ function wrapCreationError(kind: string, key: string, error: unknown): Error {
  */
 export class GpuResourceCache {
   private readonly caches = new WeakMap<GPUDevice, Map<string, GPUShaderModule>>();
+  private readonly pipelineCaches = new WeakMap<GPUDevice, Map<string, GPUComputePipeline>>();
 
   private cacheFor(device: GPUDevice): Map<string, GPUShaderModule> {
     let cache = this.caches.get(device);
     if (!cache) {
       cache = new Map();
       this.caches.set(device, cache);
+    }
+    return cache;
+  }
+
+  private pipelineCacheFor(device: GPUDevice): Map<string, GPUComputePipeline> {
+    let cache = this.pipelineCaches.get(device);
+    if (!cache) {
+      cache = new Map();
+      this.pipelineCaches.set(device, cache);
     }
     return cache;
   }
@@ -59,11 +69,43 @@ export class GpuResourceCache {
     return module;
   }
 
+  /**
+   * Return a cached compute pipeline for `(device, key, entryPoint)`, creating
+   * it once per device.
+   */
+  getComputePipeline(
+    device: GPUDevice,
+    shaderModule: GPUShaderModule,
+    key: string,
+    entryPoint = 'main',
+  ): GPUComputePipeline {
+    const cache = this.pipelineCacheFor(device);
+    const cacheKey = `compute:${key}\u0000${entryPoint}`;
+    const existing = cache.get(cacheKey);
+    if (existing) return existing;
+
+    let pipeline: GPUComputePipeline;
+    try {
+      pipeline = device.createComputePipeline({
+        layout: 'auto',
+        compute: {
+          module: shaderModule,
+          entryPoint,
+        },
+      });
+    } catch (error) {
+      throw wrapCreationError('compute pipeline', key, error);
+    }
+    cache.set(cacheKey, pipeline);
+    return pipeline;
+  }
+
   /** Drop only `device`'s caches (device loss / teardown). */
   release(device: GPUDevice): void {
     // `WeakMap.delete` is a no-op for an unknown device, so repeated calls and
     // releasing a device that was never used are both safe.
     this.caches.delete(device);
+    this.pipelineCaches.delete(device);
   }
 }
 

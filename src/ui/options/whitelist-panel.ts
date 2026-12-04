@@ -4,7 +4,7 @@
  * Renders pattern-based whitelist rules with enable/disable toggles
  * and provides add/import/export actions.
  */
-import { getSettings, saveSettings } from '@utils/settings';
+import { saveSettings } from '@utils/settings';
 import { normalizeRulePattern, validateRulePattern, removeWhitelistRules, updateWhitelistRule, addWhitelistRule, notifyWhitelistUpdated } from '@utils/whitelist';
 import type { WhitelistRule } from '@/types';
 import { downloadJSON, openFile } from './import-export';
@@ -38,14 +38,29 @@ export function initWhitelistPanel(
       patternInput.type = 'text';
       patternInput.value = rule.pattern;
       patternInput.className = 'pattern-input';
+      patternInput.setAttribute('aria-label', t('whitelistPattern', 'Whitelist pattern'));
       patternInput.addEventListener('change', async (e) => {
         const newPattern = normalizeRulePattern((e.target as HTMLInputElement).value);
-        if (validateRulePattern(newPattern)) {
+        if (!validateRulePattern(newPattern)) {
+          showToast(t('invalidPattern', 'Invalid pattern format'), 'error');
+          (e.target as HTMLInputElement).value = rule.pattern;
+          return;
+        }
+        const latestState = ctx.getState();
+        const isDuplicate = latestState.whitelist.some(
+          r => r !== rule && r.pattern.toLowerCase() === newPattern.toLowerCase(),
+        );
+        if (isDuplicate) {
+          showToast(t('ruleAlreadyExists', 'This rule already exists.'), 'error');
+          (e.target as HTMLInputElement).value = rule.pattern;
+          return;
+        }
+        try {
           await updateWhitelistRule(rule.pattern, newPattern);
           rule.pattern = newPattern; // Update state
           (e.target as HTMLInputElement).value = newPattern;
-        } else {
-          showToast(t('invalidPattern', 'Invalid pattern format'), 'error');
+        } catch {
+          showToast(t('saveFailed', 'Failed to save settings'), 'error');
           (e.target as HTMLInputElement).value = rule.pattern;
         }
       });
@@ -58,10 +73,16 @@ export function initWhitelistPanel(
       const enabledCheckbox = document.createElement('input');
       enabledCheckbox.type = 'checkbox';
       enabledCheckbox.checked = rule.enabled;
+      enabledCheckbox.setAttribute('aria-label', `${t('enableRule', 'Enable rule')} ${rule.pattern}`);
       enabledCheckbox.addEventListener('change', async (e) => {
         const enabled = (e.target as HTMLInputElement).checked;
-        await updateWhitelistRule(rule.pattern, enabled);
-        rule.enabled = enabled; // Update state
+        try {
+          await updateWhitelistRule(rule.pattern, enabled);
+          rule.enabled = enabled; // Update state
+        } catch {
+          enabledCheckbox.checked = !enabled;
+          showToast(t('saveFailed', 'Failed to save settings'), 'error');
+        }
       });
       const sliderSpan = document.createElement('span');
       sliderSpan.className = 'slider round';
@@ -74,9 +95,14 @@ export function initWhitelistPanel(
       deleteBtn.textContent = t('delete', 'Delete');
       deleteBtn.className = 'action-btn';
       deleteBtn.addEventListener('click', async () => {
-        await removeWhitelistRules([rule.pattern]);
-        state.whitelist = state.whitelist.filter(r => r.pattern !== rule.pattern);
-        render();
+        try {
+          await removeWhitelistRules([rule.pattern]);
+          const latestState = ctx.getState();
+          latestState.whitelist = latestState.whitelist.filter(r => r.pattern !== rule.pattern);
+          render();
+        } catch {
+          showToast(t('saveFailed', 'Failed to save settings'), 'error');
+        }
       });
       actionsCell.appendChild(deleteBtn);
 
@@ -91,31 +117,47 @@ export function initWhitelistPanel(
   whitelistEnabledToggle.addEventListener('change', async (e) => {
     const enabled = (e.target as HTMLInputElement).checked;
     ctx.getState().whitelistEnabled = enabled;
-    await saveSettings({ whitelistEnabled: enabled });
-    // SETTINGS_UPDATED only re-applies existing enhancers; the whitelist relay
-    // makes content re-run the full evaluation (incl. tearing down a page that
-    // just became excluded).
-    notifyWhitelistUpdated();
-    ctx.notifyUpdate();
+    try {
+      await saveSettings({ whitelistEnabled: enabled });
+      // SETTINGS_UPDATED only re-applies existing enhancers; the whitelist relay
+      // makes content re-run the full evaluation (incl. tearing down a page that
+      // just became excluded).
+      notifyWhitelistUpdated();
+    } catch {
+      ctx.getState().whitelistEnabled = !enabled;
+      whitelistEnabledToggle.checked = !enabled;
+      showToast(t('saveFailed', 'Failed to save settings'), 'error');
+    }
   });
 
   // --- Auto-enable on Whitelist Toggle ---
   autoEnableToggle.addEventListener('change', async (e) => {
     const enabled = (e.target as HTMLInputElement).checked;
     ctx.getState().autoEnableOnWhitelist = enabled;
-    await saveSettings({ autoEnableOnWhitelist: enabled });
-    ctx.notifyUpdate();
+    try {
+      await saveSettings({ autoEnableOnWhitelist: enabled });
+      ctx.notifyUpdate();
+    } catch {
+      ctx.getState().autoEnableOnWhitelist = !enabled;
+      autoEnableToggle.checked = !enabled;
+      showToast(t('saveFailed', 'Failed to save settings'), 'error');
+    }
   });
 
   // --- Auto-enable Delay (ms) ---
   // Only affects future auto-enables, so it must not trigger a reapply via
   // ctx.notifyUpdate().
   autoEnableSettleInput.addEventListener('change', async (e) => {
-    const raw = Number((e.target as HTMLInputElement).value);
-    const value = Number.isNaN(raw) ? 300 : Math.min(Math.max(raw, 0), 10000);
+    const rawStr = (e.target as HTMLInputElement).value.trim();
+    const raw = rawStr === '' ? Number.NaN : Number(rawStr);
+    const value = Number.isNaN(raw) ? 300 : Math.round(Math.min(Math.max(raw, 0), 10000));
     autoEnableSettleInput.value = String(value);
     ctx.getState().autoEnableSettleMs = value;
-    await saveSettings({ autoEnableSettleMs: value });
+    try {
+      await saveSettings({ autoEnableSettleMs: value });
+    } catch {
+      showToast(t('saveFailed', 'Failed to save settings'), 'error');
+    }
   });
 
   // --- Add Rule ---
@@ -126,10 +168,13 @@ export function initWhitelistPanel(
       showToast(t('ruleAlreadyExists', 'This rule already exists.'), 'error');
       return;
     }
-    await addWhitelistRule(newPattern, true);
-    // Re-fetch state to reflect changes
-    state.whitelist = (await getSettings()).whitelist;
-    render();
+    try {
+      await addWhitelistRule(newPattern, true);
+      state.whitelist.push({ pattern: newPattern, enabled: true });
+      render();
+    } catch {
+      showToast(t('saveFailed', 'Failed to save settings'), 'error');
+    }
   });
 
   // --- Export ---
@@ -164,8 +209,8 @@ export function initWhitelistPanel(
         if (!whitelist.some(r => r.pattern === rule.pattern)) whitelist.push(rule);
       }
 
-      ctx.getState().whitelist = whitelist;
       await saveSettings({ whitelist });
+      ctx.getState().whitelist = whitelist;
       notifyWhitelistUpdated();
       render();
       showToast(t('importSuccess', 'Import successful'), 'success');
